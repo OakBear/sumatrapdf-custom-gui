@@ -1118,6 +1118,8 @@ struct Settings {
     // if true, all tabs are equally wide. If false, a tab is as wide as
     // its file name needs, up to TabWidth
     bool tabsEqualWidth;
+    // maximum previous PDFs shown by Alt+Y (0 disables the shortcut, maximum 100)
+    int recentPdfTabLimit;
     // if both the favorites and the bookmarks part of the sidebar are
     // visible, this is the height of the bookmarks (table of contents)
     // part, in screen pixels

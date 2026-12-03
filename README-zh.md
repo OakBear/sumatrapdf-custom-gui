@@ -87,6 +87,16 @@ Premake 命令使用现有上游 `bin/premake5.exe` 及 `tree/premake5.lua`；�
 
 差异在噪声范围内，且 64 MiB 版本没有更低。原因是这些文档很小，256 MiB 预算从未接近耗尽，缩小预算不改变已加载对象数量；该实验也不能外推到大型或图片密集型文档，未测页切换延迟和解码开销。结论：仅调小 MuPDF store 不是实现“多个 PDF 只占一个的内存”的有效手段，与先前对 PDF-XChange 的分析一致——它的低占用来自按文档增删缓存而非更小的统一上限。当前 `tree/out/rel64/SumatraPDF-static.exe` 使用 64 MiB；是否保留该值应另行决定。
 
+## 快速切换最近查看的 PDF
+
+- `Alt+Y` 选中当前窗口中上一个查看过、仍然打开的 PDF。按住 `Alt`，继续按 `Y` 可向更早查看的 PDF 循环选择。
+- `Alt+Shift+Y` 从列表末尾开始，继续按此组合键可向更新的 PDF 循环选择。松开 `Alt` 切换到选中的 PDF，按 `Esc` 取消。
+- 默认列出最多 8 个之前查看的 PDF。按 `Ctrl+K`，输入 `=RecentPdfTabLimit`，选中设置后按回车并填写数量。也可以在高级选项中修改 `RecentPdfTabLimit = 8`。可设置为 1 到 100，设为 0 关闭快捷键。
+- 同一组合键如已在设置中绑定自定义命令，自定义命令优先。
+- 列表使用当前窗口本次运行的标签访问记录。当前 PDF 和已经关闭的标签不会出现在列表中。
+
+已有隔离构建树时，将本版本的 `local/Settings.h` 和 `local/Settings.cpp` 同步到 `tree/src/` 的对应覆盖副本。如果构建树内对应文件是符号链接，请先将链接替换为实体副本，避免写入上游克隆。从固定上游提交建立新构建树时，在隔离源码根目录应用 `local/DisplayModel_h.patch` 和 `local/Commands_h.patch`，补齐现有逐页裁剪功能所需的声明。在隔离源码根目录应用 `local/SettingsUtil.patch`，使保存设置时能处理空的裁剪数组指针。然后运行 `python3 adapt-ninja.py` 和 `bash build-static.sh`。Ninja 转换脚本会直接使用 `local/CommandPalette.cpp` 和 `local/SumatraPDF.cpp`。
+
 ## 本地改动补丁与重建
 
 `local/` 下每个改动文件都有对应统一补丁；**每个补丁都已逐个应用到上游原文并逐字节比较，结果与本地副本一致**。要从上游重新生成：

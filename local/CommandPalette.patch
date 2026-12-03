@@ -1,0 +1,272 @@
+--- a/src/CommandPalette.cpp
++++ b/src/CommandPalette.cpp
+@@ -103,6 +103,8 @@
+     bool thumbnailMode = false;
+     bool smartTabMode = false;
+     bool stickyMode = false;
++    bool recentPdfMode = false;
++    bool recentPdfClosing = false;
+ 
+     void PreTranslate(WindowBase::PreTranslateEvent*);
+     void OnKeyDown(KeyEvent*);
+@@ -112,6 +114,7 @@
+     void CollectStrings(MainWindow*);
+     void CollectTabsRegular(MainWindow*, WindowTab* currTab);
+     void CollectTabsMru(MainWindow*, WindowTab* currTab);
++    void CollectRecentPdfTabs(MainWindow*);
+     void CollectToc(MainWindow*);
+     void CollectFavorites(MainWindow*);
+     void CollectAnnotations(MainWindow*);
+@@ -224,6 +227,7 @@
+ CommandPaletteWnd* gCommandPaletteWnd = nullptr;
+ static int gPaletteOpDepth = 0;
+ static HWND gHwndToActivateOnClose = nullptr;
++static HWND gRecentPdfAltFrame = nullptr;
+ static WindowTab* gTabToSelectOnClose = nullptr;
+ static i32 gCmdIdToExecOnClose = 0;
+ // canvas mouse position when the palette was opened, as WM_COMMAND LPARAM
+@@ -277,7 +281,8 @@
+     if (gTabToSelectOnClose) {
+         WindowTab* tab = gTabToSelectOnClose;
+         gTabToSelectOnClose = nullptr;
+-        if (IsMainWindowValidAndNotClosing(tab->win) && tab->win->GetTabIdx(tab) >= 0) {
++        MainWindow* owner = FindMainWindowByTab(tab);
++        if (IsMainWindowValidAndNotClosing(owner)) {
+             SelectTabInWindow(tab);
+         }
+     }
+@@ -304,6 +309,7 @@
+     if (!gCommandPaletteWnd) {
+         return;
+     }
++    gCommandPaletteWnd->recentPdfClosing = gCommandPaletteWnd->recentPdfMode;
+     gCmdIdToExecOnClose = cmdId;
+     if (IsMainWindowValidAndNotClosing(gCommandPaletteWnd->win)) {
+         HighlightTab(gCommandPaletteWnd->win, nullptr);
+@@ -638,7 +644,7 @@
+     }
+ 
+     if (ev->vkey == VK_DELETE) {
+-        if (RemoveSelectedItem()) {
++        if (!recentPdfMode && RemoveSelectedItem()) {
+             ev->didHandle = true;
+         }
+         // not a removable list item: let the edit control process Delete
+@@ -745,7 +751,7 @@
+ // smart-tab releases Ctrl after the palette is open; key-downs go via onKeyDown
+ void CommandPaletteWnd::PreTranslate(WindowBase::PreTranslateEvent* ev) {
+     MSG& msg = *ev->msg;
+-    if (smartTabMode && msg.message == WM_KEYUP && msg.wParam == VK_CONTROL) {
++    if (smartTabMode && !recentPdfMode && msg.message == WM_KEYUP && msg.wParam == VK_CONTROL) {
+         if (!stickyMode) {
+             ExecuteCurrentSelection();
+         }
+@@ -755,7 +761,7 @@
+ 
+ void CommandPaletteWnd::ExecuteCurrentSelection() {
+     int idx = listBox->GetCurrentSelection();
+-    if (idx < 0) {
++    if (idx < 0 || recentPdfClosing) {
+         return;
+     }
+     auto* m = (ListBoxModelCP*)listBox->model;
+@@ -936,7 +942,14 @@
+     Color colBg = ThemeWindowControlBackgroundColor();
+     Color colMuted = ThemeWindowDarkerTextColor();
+     PaletteHint hints[kPaletteMaxHints];
+-    int nHelp = PaletteHelpHints(kind, hints);
++    int nHelp = 0;
++    if (recentPdfMode) {
++        hints[nHelp++] = {StrL("Alt+Y / Alt+Shift+Y"), Tr("navigate")};
++        hints[nHelp++] = {StrL("Alt"), Tr("Release to select")};
++        hints[nHelp++] = {StrL("Esc"), Tr("close")};
++    } else {
++        nHelp = PaletteHelpHints(kind, hints);
++    }
+     for (int i = 0; i < nHelp; i++) {
+         helpRow->AddChild(NewKeyHint(PaletteFont(kPaletteHintFontPx), hints[i].key, hints[i].desc, colMuted, colBg));
+     }
+@@ -973,7 +986,8 @@
+     }
+     int shown = listBox->model ? listBox->model->ItemsCount() : 0;
+     Str prev = countText->s;
+-    TempStr count = PaletteCountTemp(shown, PaletteSourceCount(*this, filter));
++    int total = recentPdfMode ? len(tabs) : PaletteSourceCount(*this, filter);
++    TempStr count = PaletteCountTemp(shown, total);
+     if (str::Eq(prev, count)) {
+         return;
+     }
+@@ -1029,7 +1043,14 @@
+         smartTabMode = smartTabAdvance != 0;
+     }
+     tocMode = str::Eq(prefix, Str(kPalettePrefixTOC));
+-    CollectStrings(win);
++    if (recentPdfMode) {
++        CollectRecentPdfTabs(win);
++        if (len(tabs) == 0) {
++            return false;
++        }
++    } else {
++        CollectStrings(win);
++    }
+     {
+         CreateCustomArgs args;
+         args.visible = false;
+@@ -1059,7 +1080,7 @@
+         args.isMultiLine = false;
+         args.withBorder = false;
+         args.cueText = StrL("Type a command");
+-        args.text = prefix;
++        args.text = recentPdfMode ? Str(Tr("Recent PDFs")) : prefix;
+         args.font = PaletteFont(kPaletteQueryFontPx);
+         args.isRtl = IsUIRtl();
+         auto* c = new Edit();
+@@ -1067,8 +1088,12 @@
+         c->maxDx = 150;
+         HWND ok = c->Create(args);
+         ReportIf(!ok);
+-        c->onTextChanged = MkMethod0<CommandPaletteWnd, &CommandPaletteWnd::QueryChanged>(this);
+         editQuery = c;
++        if (recentPdfMode) {
++            SendMessageW(c->hwnd, EM_SETREADONLY, TRUE, 0);
++        } else {
++            c->onTextChanged = MkMethod0<CommandPaletteWnd, &CommandPaletteWnd::QueryChanged>(this);
++        }
+         vbox->AddChild(new Padding(c, DpiScaledInsets(kPaletteQueryPadDy, kPalettePadDx)));
+         vbox->AddChild(NewPaletteRule());
+     }
+@@ -1104,7 +1129,7 @@
+         listBox = c;
+         overlay->AddChild(c);
+ 
+-        if (win->AsFixed()) {
++        if (!recentPdfMode && win->AsFixed()) {
+             thumbnailCtrl = new PageThumbnailsCtrl(win, font, GetDpi(), ThumbnailsHost::Palette);
+             thumbnailCtrl->onPageOpened = MkFunc0Void(ClosePaletteAfterThumbnail);
+             thumbnailCtrl->SetIsVisible(false);
+@@ -1166,7 +1191,10 @@
+     EditSetCursorPosAtEnd(editQuery);
+     if (smartTabMode) {
+         int nItems = listBox->model->ItemsCount();
+-        int tabToSelect = (currTabIdx + nItems + smartTabAdvance) % nItems;
++        int tabToSelect = smartTabAdvance < 0 ? nItems - 1 : 0;
++        if (!recentPdfMode) {
++            tabToSelect = (currTabIdx + nItems + smartTabAdvance) % nItems;
++        }
+         CommandPaletteSetCurrentSelection(this, tabToSelect);
+     } else if (tocMode) {
+         int nItems = listBox->model->ItemsCount();
+@@ -1180,7 +1208,7 @@
+     return true;
+ }
+ 
+-void RunCommandPalette(MainWindow* win, Str prefix, int smartTabAdvance) {
++static void OpenCommandPalette(MainWindow* win, Str prefix, int smartTabAdvance, bool recentPdfMode) {
+     if (gCommandPaletteWnd) {
+         if (gCommandPaletteWnd->hwnd && IsWindow(gCommandPaletteWnd->hwnd)) {
+             HwndSetFocus(gCommandPaletteWnd->hwnd);
+@@ -1205,10 +1233,80 @@
+         MkMethod1<CommandPaletteWnd, WindowBase::PreTranslateEvent*, &CommandPaletteWnd::PreTranslate>(wnd);
+     wnd->SetFont(GetAppBiggerFont());
+     wnd->win = win;
++    wnd->recentPdfMode = recentPdfMode;
+     gCommandPaletteWnd = wnd;
+-    bool ok = wnd->Create(win, prefix, smartTabAdvance);
+-    ReportIf(!ok);
++    if (!wnd->Create(win, prefix, smartTabAdvance)) {
++        gCommandPaletteWnd = nullptr;
++        delete wnd;
++        return;
++    }
+     gHwndToActivateOnClose = win->hwndFrame;
++}
++
++void RunCommandPalette(MainWindow* win, Str prefix, int smartTabAdvance) {
++    OpenCommandPalette(win, prefix, smartTabAdvance, false);
++}
++
++static bool IsRecentPdfCycleKey(const MSG& msg) {
++    return (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN) && msg.wParam == 'Y' &&
++           IsAltPressed() && !IsCtrlPressed();
++}
++
++bool CommandPaletteHandleRecentPdfShortcut(const MSG& msg) {
++    bool keyDown = msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN;
++    bool keyUp = msg.message == WM_KEYUP || msg.message == WM_SYSKEYUP;
++    if (!keyDown && !keyUp) {
++        return false;
++    }
++    CommandPaletteWnd* wnd = gCommandPaletteWnd;
++    bool inRecentPopup = wnd && wnd->recentPdfMode && CommandPaletteHwndForAccelerator(msg.hwnd);
++    bool repeat = (msg.lParam & (1L << 30)) != 0;
++    if (msg.wParam == VK_MENU) {
++        HWND frame = gRecentPdfAltFrame;
++        if (keyUp || !repeat) {
++            gRecentPdfAltFrame = nullptr;
++        }
++        if (!keyUp || !frame) {
++            return false;
++        }
++        // Consume the Alt release even after Escape or an empty list, so it
++        // cannot activate the frame menu after a handled Alt+Y chord.
++        if (wnd && wnd->recentPdfMode && !wnd->recentPdfClosing &&
++            (inRecentPopup || GetForegroundWindow() == wnd->hwnd)) {
++            wnd->ExecuteCurrentSelection();
++        }
++        return inRecentPopup || msg.hwnd == frame || ::IsChild(frame, msg.hwnd);
++    }
++    if (!inRecentPopup) {
++        return false;
++    }
++    if (keyDown && msg.wParam == VK_ESCAPE) {
++        ScheduleDeleteAndExecCommand();
++        return true;
++    }
++    if (!IsRecentPdfCycleKey(msg)) {
++        return false;
++    }
++    if (!wnd->recentPdfClosing && !repeat) {
++        wnd->AdvanceSelection(IsShiftPressed() ? -1 : 1);
++    }
++    return true;
++}
++
++bool CommandPaletteStartRecentPdfShortcut(const MSG& msg) {
++    if (gCommandPaletteWnd || !IsRecentPdfCycleKey(msg) || !gSettings || gSettings->recentPdfTabLimit <= 0) {
++        return false;
++    }
++    MainWindow* win = FindMainWindowByHwnd(msg.hwnd);
++    if (!IsMainWindowValidAndNotClosing(win) || win->isQuickLook ||
++        (msg.hwnd != win->hwndFrame && !::IsChild(win->hwndFrame, msg.hwnd))) {
++        return false;
++    }
++    gRecentPdfAltFrame = win->hwndFrame;
++    if (!(msg.lParam & (1L << 30))) {
++        OpenCommandPalette(win, Str(kPalettePrefixTabs), IsShiftPressed() ? -1 : 1, true);
++    }
++    return true;
+ }
+ 
+ void CommandPaletteUpdateTheme() {
+@@ -1613,6 +1711,21 @@
+             if (!alreadyAdded) {
+                 AppendTab(tabs, tab, currTab, currTabIdx);
+             }
++        }
++    }
++}
++
++void CommandPaletteWnd::CollectRecentPdfTabs(MainWindow* mainWin) {
++    auto* history = mainWin->tabSelectionHistory;
++    if (!history) {
++        return;
++    }
++    WindowTab* current = mainWin->CurrentTab();
++    int limit = limitValue(gSettings->recentPdfTabLimit, 0, 100);
++    for (int i = len(*history) - 1; i >= 0 && len(tabs) < limit; i--) {
++        WindowTab* tab = (*history)[i];
++        if (tab != current && mainWin->GetTabIdx(tab) >= 0 && EngineMupdfIsPdf(tab->GetEngine())) {
++            AppendTab(tabs, tab, current, currTabIdx);
+         }
+     }
+ }

@@ -15158,6 +15158,9 @@ static bool IsBrowserScrollKey(WPARAM key) {
            key == VK_PRIOR || key == VK_NEXT;
 }
 
+bool CommandPaletteHandleRecentPdfShortcut(const MSG& msg);
+bool CommandPaletteStartRecentPdfShortcut(const MSG& msg);
+
 static bool MaybeTranslateAccelerator(MSG& msg) {
     // TODO: why mouse events?
     bool doAccels = ((msg.message >= WM_KEYFIRST && msg.message <= WM_KEYLAST) ||
@@ -15317,6 +15320,9 @@ static bool MaybeTranslateAccelerator(MSG& msg) {
     if (TranslateAcceleratorW(hwndAccel, accels, &msg)) {
         return true;
     }
+    if (CommandPaletteStartRecentPdfShortcut(msg)) {
+        return true;
+    }
     if (isChordKey) {
         gIgnoreRepeatKey = 0;
     }
@@ -15422,6 +15428,12 @@ static int RunMessageLoop() {
 
     while (GetMessage(&msg, nullptr, 0, 0)) {
         tracelog::Heartbeat();
+        if (CommandPaletteHandleRecentPdfShortcut(msg)) {
+            if (msg.wParam == 'Y' && (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN)) {
+                gIgnoreRepeatKey = msg.wParam;
+            }
+            continue;
+        }
         if (PreTranslateMessage(msg)) {
             continue;
         }

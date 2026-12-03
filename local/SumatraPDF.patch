@@ -10,7 +10,39 @@
  #include "ProgressUpdateUI.h"
  #include "TextSelection.h"
  #include "TextSearch.h"
-@@ -1888,7 +1891,8 @@
+@@ -155,6 +158,12 @@
+ #include "OpenFromUrlCommon.h"
+ #include "AppHelpersCommon.h"
+ #include "SumatraLog.h"
++#include "CropDialog.h"
++#include "TraceLog.h"
++#include "TrimSched.h"
++// Single definition of the trace-log worker; every other translation unit only
++// sees the declarations in TraceLog.h.
++#include "TraceLog_impl.inc"
+ 
+ using Gdiplus::Graphics;
+ using Gdiplus::Pen;
+@@ -524,6 +533,10 @@
+     if (len(file) == 0) {
+         return;
+     }
++    // The trace log follows the document from the moment loading starts, so a
++    // freeze during the load itself is still tied to the right file.
++    tracelog::SetDocument(file.s);
++    tracelog::Stage("load-async");
+     if (IndexOfLoadingFile(file) >= 0) {
+         return;
+     }
+@@ -531,6 +544,7 @@
+ }
+ 
+ void EndDocumentLoad(Str file) {
++    tracelog::Stage("idle");
+     int idx = IndexOfLoadingFile(file);
+     if (idx >= 0) {
+         gFilesLoading.RemoveAt(idx);
+@@ -1888,7 +1902,8 @@
      if (!dm || dm->PageCount() < 2 || EngineMupdfHeadingTocPending(dm->GetEngine())) {
          return false;
      }
@@ -20,7 +52,7 @@
  }
  
  // placeWindow : if true then the Window will be moved/sized according
-@@ -3381,6 +3385,28 @@
+@@ -3381,10 +3396,51 @@
      ctrl = nullptr;
  }
  
@@ -47,9 +79,64 @@
 +}
 +
  MainWindow* LoadDocumentFinish(LoadArgs* args) {
++    // Everything here runs on the UI thread and includes building the page list
++    // and the first layout, which is where a large document really costs time.
++    ULONGLONG loadFinishStartedAt = GetTickCount64();
++    tracelog::Stage("load-finish");
++    defer {
++        ULONGLONG ms = GetTickCount64() - loadFinishStartedAt;
++        Str p = args->FilePath();
++        int pages = 0;
++        if (args->win) {
++            DisplayModel* dm = args->win->AsFixed();
++            if (dm) {
++                pages = dm->PageCount();
++            }
++        }
++        tracelog::Event("open: done %s pages=%d %llu ms", p.s ? p.s : "", pages, (unsigned long long)ms);
++        tracelog::Stage("idle");
++    };
      MainWindow* win = args->win;
      Str fullPath = args->FilePath();
-@@ -3524,6 +3550,11 @@
+     WindowTab* targetTab = args->targetTab;
++
++    tracelog::Event("open: begin %s", fullPath.s ? fullPath.s : "");
+ 
+     // it loaded, so it's no longer one of the files next/prev skips
+     MarkFileOpenedOk(fullPath);
+@@ -3458,6 +3514,19 @@
+             return nullptr;
+         }
+         ReplaceDocumentInCurrentTab(args, args->ctrl, nullptr);
++    }
++
++    // Local: remember the Briss per-page crops saved for this document. They are
++    // applied a moment later, from ApplySavedPageCropsAfterFirstLayout(): forcing
++    // the relayout that applying them causes from here, while the tab is still
++    // being set up, walks a page list that isn't ready yet.
++    if (!lazyLoad && win->AsFixed()) {
++        DisplayModel* dm = win->AsFixed();
++        FileState* fs = FileHistoryFindByPath(fullPath);
++        if (fs && fs->pageCrops && len(*fs->pageCrops) == 4 * (int)dm->PageCount()) {
++            dm->savedPageCrops = *fs->pageCrops;
++            dm->pageCropsOn = false;
++        }
+     }
+ 
+     if (!IsMainWindowValidAndNotClosing(win)) {
+@@ -3496,6 +3565,11 @@
+         // asynchronously, so RestoreTabOnStartup can't do it after the load)
+         SetTabState(currTab, args->tabState);
+     }
++    // Local: per-page crops saved by the Briss whole-document analysis. Restored
++    // here, after the document is actually in the tab, rather than in
++    // SetTabState: the page list doesn't exist yet at that point. Runs only
++    // when the saved rectangle count matches this many pages, so a file that
++    // changed since the analysis is left alone.
+     // forceReuse / targetTab loads skip CloseDocumentInCurrentTab, so the
+     // previous document's watcher can still be set (e.g. open next file in
+     // folder, multi-file open). Always drop it before re-subscribing.
+@@ -3524,6 +3598,11 @@
      if (SettingsRememberOpenedFiles() && !skipHistory) {
          ReportIf(!str::Eq(fullPath, path));
          FileState* ds = FileHistoryMarkFileLoaded(fullPath);
@@ -61,7 +148,7 @@
          if (gSettings->showStartPage) {
              CreateThumbnailForFile(win, ds);
          }
-@@ -4398,6 +4429,7 @@
+@@ -4398,6 +4477,7 @@
  
      win->currentTabTemp = tab;
      win->ctrl = tab->ctrl;
@@ -69,7 +156,108 @@
  
      if (tab->loadState == WindowTab::LoadState::LoadedPending) {
          LoadArgs* args = tab->pendingLoadArgs;
-@@ -15227,6 +15259,18 @@
+@@ -8015,6 +8095,28 @@
+     dm->SetScrollState(state);
+ }
+ 
++// Briss crop on/off. "Show whole pages" (the original page) and back to the
++// saved per-page crops, without running the analysis again and without touching
++// the PDF: the rectangles live in the session data.
++static void TogglePageCrops(MainWindow* win) {
++    if (!win || !win->IsDocLoaded()) {
++        return;
++    }
++    DisplayModel* dm = win->AsFixed();
++    if (!dm) {
++        return;
++    }
++    if (dm->pageCropsOn) {
++        dm->ClearPageCrops();
++        return;
++    }
++    Vec<RectF> crops = dm->GetSavedPageCropFractions();
++    if (len(crops) == 0) {
++        return;
++    }
++    dm->ApplyPageCropFractions(crops);
++}
++
+ static void ToggleTrimEmptyMargins(MainWindow* win) {
+     DisplayModel* dm = win->AsFixed();
+     if (!dm) {
+@@ -10561,6 +10663,19 @@
+ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+     int cmdId = LOWORD(wp);
+     int invokedCmdId = cmdId;
++    // A command runs to completion on the UI thread, so a slow one is a freeze
++    // the user sees; record its id and how long it blocked.
++    ULONGLONG cmdStartedAt = GetTickCount64();
++    tracelog::Stage("command");
++    defer {
++        ULONGLONG ms = GetTickCount64() - cmdStartedAt;
++        if (ms >= 300) {
++            Str name = GetCommandName(invokedCmdId);
++            tracelog::Event("command %d (%s) took %llu ms", invokedCmdId, name.s ? name.s : "?",
++                            (unsigned long long)ms);
++        }
++        tracelog::Stage("idle");
++    };
+     bool isAnnotationPlacementCommit = HIWORD(wp) == kAnnotationPlacementCommandCode;
+ 
+     if (cmdId >= 0xF000) {
+@@ -11143,6 +11258,16 @@
+ 
+         case CmdShowWholePages:
+             ShowWholePages(win);
++            break;
++
++        case CmdTogglePageCrops:
++            // local addition: Briss crop on / original pages, without re-analysis
++            TogglePageCrops(win);
++            break;
++
++        case cropdlg::kCmdId:
++            // local addition: the interactive crop adjustment window
++            ShowCropAdjustDialog(win);
+             break;
+ 
+         case CmdToggleReadColumns:
+@@ -14290,6 +14415,14 @@
+             if (!win) {
+                 break;
+             }
++            // Wheel messages may go to the focused frame instead of the tab child.
++            if (win->tabsCtrl && win->tabsCtrl->hwnd && IsWindowVisible(win->tabsCtrl->hwnd)) {
++                POINT pt = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
++                RECT tabRect;
++                if (GetWindowRect(win->tabsCtrl->hwnd, &tabRect) && PtInRect(&tabRect, pt)) {
++                    return SendMessageW(win->tabsCtrl->hwnd, msg, wp, lp);
++                }
++            }
+             // the canvas never has focus, so the wheel arrives here. Home is not
+             // a loaded document, but the list still scrolls (#6462)
+             if (win->IsCurrentTabAbout()) {
+@@ -15025,6 +15158,9 @@
+            key == VK_PRIOR || key == VK_NEXT;
+ }
+ 
++bool CommandPaletteHandleRecentPdfShortcut(const MSG& msg);
++bool CommandPaletteStartRecentPdfShortcut(const MSG& msg);
++
+ static bool MaybeTranslateAccelerator(MSG& msg) {
+     // TODO: why mouse events?
+     bool doAccels = ((msg.message >= WM_KEYFIRST && msg.message <= WM_KEYLAST) ||
+@@ -15184,6 +15320,9 @@
+     if (TranslateAcceleratorW(hwndAccel, accels, &msg)) {
+         return true;
+     }
++    if (CommandPaletteStartRecentPdfShortcut(msg)) {
++        return true;
++    }
+     if (isChordKey) {
+         gIgnoreRepeatKey = 0;
+     }
+@@ -15227,10 +15366,74 @@
      ResetTempArena();
  }
  
@@ -85,10 +273,85 @@
 +    }
 +}
 +
++// The trace log writes next to the document, so it needs to know which one is
++// showing. Polling here covers every way a document can arrive (dialog, drop,
++// command line, tab switch) without touching the loading code.
++static void TraceCurrentDocuments() {
++    for (MainWindow* win : gWindows) {
++        DisplayModel* dm = win->AsFixed();
++        Str path = dm ? dm->GetFilePath() : Str();
++        if (len(path) > 0) {
++            tracelog::SetDocument(path.s);
++            continue;
++        }
++        // still loading, or a tab that isn't a DisplayModel: ask the tab
++        WindowTab* tab = win->CurrentTab();
++        if (tab && tab->ctrl) {
++            Str tabPath = tab->ctrl->GetFilePath();
++            if (len(tabPath) > 0) {
++                tracelog::SetDocument(tabPath.s);
++            }
++        }
++    }
++}
++
++// Auto-crop detection gives up at a time budget so opening a large document
++// cannot freeze the window; finish the remaining pages here, when there is no
++// input waiting, and repaint if anything changed.
++static void RunDeferredWork() {
++    if (!TrimDetectionPending()) {
++        return;
++    }
++    for (MainWindow* win : gWindows) {
++        DisplayModel* dm = win->AsFixed();
++        if (!dm) {
++            continue;
++        }
++        bool trimmed = dm->EnsureTrimEmptyMarginsForVisiblePages();
++        if (trimmed) {
++            dm->RenderVisibleParts();
++            InvalidateRect(win->hwndCanvas, nullptr, FALSE);
++        }
++    }
++}
++
  static int RunMessageLoop() {
      MSG msg;
  
-@@ -17294,6 +17338,9 @@
++    tracelog::Start();
++    tracelog::Stage("idle");
++
+     while (GetMessage(&msg, nullptr, 0, 0)) {
++        tracelog::Heartbeat();
++        if (CommandPaletteHandleRecentPdfShortcut(msg)) {
++            if (msg.wParam == 'Y' && (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN)) {
++                gIgnoreRepeatKey = msg.wParam;
++            }
++            continue;
++        }
+         if (PreTranslateMessage(msg)) {
+             continue;
+         }
+@@ -15243,9 +15446,16 @@
+         }
+         TranslateMessage(&msg);
+         DispatchMessage(&msg);
++        tracelog::Heartbeat();
+         ResetTempArenaWithLogging();
+-    }
+-
++        TraceCurrentDocuments();
++        // only when nothing else is waiting, so interaction always wins
++        if (!PeekMessage(&msg, nullptr, 0, 0, PM_NOREMOVE)) {
++            RunDeferredWork();
++        }
++    }
++
++    tracelog::Shutdown();
+     return (int)msg.wParam;
+ }
+ 
+@@ -17294,6 +17504,9 @@
      }
  
      if (restoreSession) {
@@ -98,7 +361,7 @@
          // each window goes back to the virtual desktop it was on (#6271)
          ISumatraVirtualDesktopManager* vdm = CreateVirtualDesktopManager();
          MainWindow* winOnCurrentDesktop = nullptr;
-@@ -17374,6 +17421,7 @@
+@@ -17374,6 +17587,7 @@
              MoveWindowToVirtualDesktop(vdm, hwndFrame, desktopId);
              bool onCurrentDesktop = IsWindowOnCurrentDesktop(vdm, hwndFrame);
              if (!IsMainWindowValid(win) || sessionGen != gInitialSessionDataGen) {
@@ -106,7 +369,7 @@
                  logf("WinMain: window closed or session re-saved while restoring, stopping\n");
                  if (!IsMainWindowValid(win)) {
                      win = nullptr;
-@@ -17396,6 +17444,12 @@
+@@ -17396,6 +17610,12 @@
          if (vdm) {
              vdm->Release();
          }
@@ -119,7 +382,7 @@
          // the last window shown took the foreground; if it went to another
          // desktop, a window that stayed gets it and the cmd-line files instead
          if (winOnCurrentDesktop && winOnCurrentDesktop != win && IsMainWindowValid(winOnCurrentDesktop)) {
-@@ -17471,6 +17525,12 @@
+@@ -17471,6 +17691,12 @@
      }
  
      gIsStartup = false;
@@ -132,7 +395,7 @@
  
      if (len(flags.fileNames) > 0 && !win) {
          // failed to create any window, even though there
-@@ -17568,7 +17628,15 @@
+@@ -17568,7 +17794,15 @@
          StartUiHangDetector();
      }
  

@@ -1,0 +1,14 @@
+--- a/src/shared/Commands.h
++++ b/src/shared/Commands.h
+@@ -369,8 +369,9 @@
+     CmdToggleReadColumns = 563,
+     CmdToggleColumnsWholePage = 564,
+     CmdDebugShowDownloadedFonts = 565,
+-
+-    CmdLast = 565,
++    CmdTogglePageCrops = 566,
++
++    CmdLast = CmdTogglePageCrops,
+     CmdFirstCustom = CmdLast + 100,
+ 
+     // aliases, at the end to not mess ordering

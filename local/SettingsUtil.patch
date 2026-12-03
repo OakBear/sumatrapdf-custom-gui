@@ -1,0 +1,25 @@
+--- a/src/base/SettingsUtil.cpp
++++ b/src/base/SettingsUtil.cpp
+@@ -271,15 +271,18 @@
+         case SettingType::IntArray: {
+             FieldInfo info{};
+             info.type = field.type == SettingType::FloatArray ? SettingType::Float : SettingType::Int;
+-            Vec<int>& v = **(Vec<int>**)fieldPtr;
+-            for (int i = 0; i < len(v); i++) {
++            const Vec<int>* v = *(Vec<int>**)fieldPtr;
++            if (!v) {
++                return field.value != 0;
++            }
++            for (int i = 0; i < len(*v); i++) {
+                 if (i > 0) {
+                     out.AppendChar(' ');
+                 }
+-                SerializeField(out, (const u8*)&v[i], info);
++                SerializeField(out, (const u8*)&(*v)[i], info);
+             }
+             // prevent empty arrays from being replaced with the defaults
+-            return len(v) > 0 || field.value != 0;
++            return len(*v) > 0 || field.value != 0;
+         }
+         case SettingType::ColorArray:
+         case SettingType::StringArray: {

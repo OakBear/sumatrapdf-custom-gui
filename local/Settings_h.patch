@@ -1,6 +1,18 @@
 --- a/src/Settings.h
 +++ b/src/Settings.h
-@@ -378,6 +378,8 @@
+@@ -364,6 +364,11 @@
+     // part of every page that is shown, set with CmdTrimPagesToSelection;
+     // all zeros shows whole pages
+     RectF userCrop;
++    // per-page crops from the Briss whole-document analysis: 4 floats (x, y,
++    // dx, dy as fractions of that page) per page, in page order. Read back on
++    // open so the analysis only ever runs once; the PDF is never modified.
++    // Empty (null) until an analysis has been done for this document
++    Vec<float>* pageCrops;
+     // if true, the view can be panned past the page edges, so any part of
+     // a page can be brought to the center of the window
+     bool freePan;
+@@ -378,6 +383,8 @@
      // if true, scrolling reads a two-column page down its left column,
      // then its right one (View / Read Columns)
      bool readColumns;
@@ -9,12 +21,21 @@
  };
  
  // a subset of FileState required for restoring the state of a single
-@@ -1436,7 +1438,7 @@
+@@ -1111,6 +1118,8 @@
+     // if true, all tabs are equally wide. If false, a tab is as wide as
+     // its file name needs, up to TabWidth
+     bool tabsEqualWidth;
++    // maximum previous PDFs shown by Alt+Y (0 disables the shortcut, maximum 100)
++    int recentPdfTabLimit;
+     // if both the favorites and the bookmarks part of the sidebar are
+     // visible, this is the height of the bookmarks (table of contents)
+     // part, in screen pixels
+@@ -1436,7 +1445,7 @@
  struct StructInfo;
  extern const StructInfo gFavoriteInfo;
  extern const StructInfo gFileEBookUIInfo;
 -extern const FieldInfo gFileStateFields[36];
-+extern const FieldInfo gFileStateFields[37];
++extern const FieldInfo gFileStateFields[38];
  extern StructInfo gFileStateInfo;
  extern const StructInfo gTabStateInfo;
  extern const StructInfo gSessionDataInfo;
