@@ -93,7 +93,7 @@ Premake 命令使用现有上游 `bin/premake5.exe` 及 `tree/premake5.lua`；�
 - `Alt+Shift+Y` 从列表末尾开始，继续按此组合键可向更新的 PDF 循环选择。松开 `Alt` 切换到选中的 PDF，按 `Esc` 取消。
 - 默认列出最多 8 个之前查看的 PDF。按 `Ctrl+K`，输入 `=RecentPdfTabLimit`，选中设置后按回车并填写数量。也可以在高级选项中修改 `RecentPdfTabLimit = 8`。可设置为 1 到 100，设为 0 关闭快捷键。
 - 同一组合键如已在设置中绑定自定义命令，自定义命令优先。
-- 列表使用当前窗口本次运行的标签访问记录。当前 PDF 和已经关闭的标签不会出现在列表中。
+- 列表优先按当前窗口本次运行的访问记录排列。候选不足时，从当前标签左侧开始循环补入仍打开的 PDF，直到达到上限。当前 PDF 和已经关闭的标签不会出现在列表中。
 
 已有隔离构建树时，将本版本的 `local/Settings.h` 和 `local/Settings.cpp` 同步到 `tree/src/` 的对应覆盖副本。如果构建树内对应文件是符号链接，请先将链接替换为实体副本，避免写入上游克隆。从固定上游提交建立新构建树时，在隔离源码根目录应用 `local/DisplayModel_h.patch` 和 `local/Commands_h.patch`，补齐现有逐页裁剪功能所需的声明。在隔离源码根目录应用 `local/SettingsUtil.patch`，使保存设置时能处理空的裁剪数组指针。然后运行 `python3 adapt-ninja.py` 和 `bash build-static.sh`。Ninja 转换脚本会直接使用 `local/CommandPalette.cpp` 和 `local/SumatraPDF.cpp`。
 

@@ -1716,15 +1716,40 @@ void CommandPaletteWnd::CollectTabsMru(MainWindow* mainWin, WindowTab* currTab) 
 }
 
 void CommandPaletteWnd::CollectRecentPdfTabs(MainWindow* mainWin) {
-    auto* history = mainWin->tabSelectionHistory;
-    if (!history) {
-        return;
-    }
     WindowTab* current = mainWin->CurrentTab();
     int limit = limitValue(gSettings->recentPdfTabLimit, 0, 100);
-    for (int i = len(*history) - 1; i >= 0 && len(tabs) < limit; i--) {
-        WindowTab* tab = (*history)[i];
-        if (tab != current && mainWin->GetTabIdx(tab) >= 0 && EngineMupdfIsPdf(tab->GetEngine())) {
+    auto* history = mainWin->tabSelectionHistory;
+    if (history) {
+        for (int i = len(*history) - 1; i >= 0 && len(tabs) < limit; i--) {
+            WindowTab* tab = (*history)[i];
+            if (tab != current && mainWin->GetTabIdx(tab) >= 0 && EngineMupdfIsPdf(tab->GetEngine())) {
+                AppendTab(tabs, tab, current, currTabIdx);
+            }
+        }
+    }
+    // Fill the remaining slots with open PDFs, including unloaded tabs restored
+    // from the previous session. Keep the recorded visit order first.
+    auto openTabs = mainWin->Tabs();
+    int count = len(openTabs);
+    int currentIndex = mainWin->GetTabIdx(current);
+    int historyCount = len(tabs);
+    for (int step = 1; step < count && len(tabs) < limit; step++) {
+        WindowTab* tab = openTabs[(currentIndex - step + count) % count];
+        bool alreadyAdded = false;
+        for (int i = 0; i < historyCount; i++) {
+            if (tabs.AtData(i)->tab == tab) {
+                alreadyAdded = true;
+                break;
+            }
+        }
+        if (tab == current || alreadyAdded) {
+            continue;
+        }
+        EngineBase* engine = tab->GetEngine();
+        bool isPdf = engine ? EngineMupdfIsPdf(engine)
+                            : tab->tabState && tab->loadState != WindowTab::LoadState::Error &&
+                                  GuessFileTypeFromName(tab->filePath, true) == FileType::PDF;
+        if (isPdf) {
             AppendTab(tabs, tab, current, currTabIdx);
         }
     }
