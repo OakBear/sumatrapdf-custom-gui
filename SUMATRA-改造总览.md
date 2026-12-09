@@ -199,6 +199,29 @@ Briss 的做法不是「量第一页，套到所有页」，而是**量全篇 �
 | 证据（观察）| 12 页 / 3 种尺寸样本：分组 3 组；第 1 组上边距 11 pt（因第 3 页有页眉，组框抬到页眉处，页眉完整保留）；第 7 页（500×700）与第 11 页（横版）各用自己组框；9 页错位样本（内容在页面上偏移 ±20 pt，最大内容 420×610）：组框 422×612，第 1 页裁剪左边距 57、第 3 页 78，差值正好等于两页内容的偏移量 |
 | 未做 | 不写回 PDF 的 CropBox；逐页裁剪只在会话内，重开文件要再点一次「分析全篇」；不做缩放（要把每页内容缩到同一尺寸，需要「源矩形 ≠ 目标矩形」的排版能力，属另一层改造）；不做倾斜校正；「只裁上下」是把整页宽保留、只收上下，若原页上下边缘本身有墨（印刷出血、扫描阴影贴边），那就裁不动——这本书正是这样：右侧扫描图从 y=0 一直到底，上下没有可裁的空白，实测 7 个样本页上/下边距都是 0 pt |
 
+### 3.11 Alt+Y 最近文档：PDF 与 Markdown 各自回溯 8 项
+
+`Alt+Y`（按住 Alt 连按 Y 正向、`Alt+Shift+Y` 反向，松开 Alt 落到选中项、Esc 取消）在命令面板里打开「最近文档」列表。列表**按当前标签页的文档类别分开**：在 PDF 标签上只列最近 8 个 PDF，在 Markdown 标签上只列最近 8 个 Markdown，两类互不挤占。
+
+| 环节 | 实现 |
+| --- | --- |
+| 类别判定 | 当前标签是 Markdown（`MarkdownModel` 且非 HTML 输出）→ Markdown 列表，否则按 PDF 列表（Home、图片等非 PDF/Markdown 标签退回 PDF 列表，保持原行为）|
+| 深度 | 复用既有设置 `RecentPdfTabLimit`（默认 8；0 关闭该快捷键，上限 100），两类共用一个深度值 |
+| 独立性 | 依据每窗口的选择历史 `tabSelectionHistory`（MRU，无长度上限）按类别过滤：PDF 与 Markdown 不会互相把对方挤出历史，各能回溯到自己的 8 项；不足时用同类别已打开的标签补齐（含上次会话恢复、尚未加载的标签）|
+| 标题 | 列表标题随类别变化：`Recent PDFs` / `Recent Markdown` |
+| 代码 | 只改 `local/CommandPalette.cpp`：`CollectRecentPdfTabs` → `CollectRecentDocTabs`，新增 `IsRecentTabPdf` / `IsRecentTabMarkdown` 两个判定；补丁 `local/CommandPalette.patch` |
+
+验证（Wine 6.0.2 + Xvfb，`-appdata` 隔离目录，窗口 1400×1000）：
+
+| 场景 | 结果 |
+| --- | --- |
+| 9 个 PDF 标签，当前 pdf-9 按 Alt+Y | 标题 `Recent PDFs`，列出 pdf-8 … pdf-1，计数 8 |
+| 9 个 Markdown 标签，当前 md-9 按 Alt+Y | 标题 `Recent Markdown`，列出 md-8 … md-1，计数 8 |
+| 5 PDF + 5 Markdown 交错打开，当前 md-5 | 只列 md-4 … md-1（4 项），无 PDF |
+| 同窗口切到 PDF 标签再按 Alt+Y | 只列 pdf-5 … pdf-1（5 项），无 `.md` |
+
+未做：历史仍是**每窗口一份**，不是跨窗口的全局历史；深度沿用 `RecentPdfTabLimit`，没有给两类各配独立设置；Wine 缺字体，Markdown 页面本身在该环境显示不出文字，但不影响列表内容与切换行为。
+
 ## 4. 会话恢复时序
 
 ```text

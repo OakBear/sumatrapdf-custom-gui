@@ -25,6 +25,7 @@
 #include "DocController.h"
 #include "EngineBase.h"
 #include "DisplayModel.h"
+#include "MarkdownModel.h"
 #include "MainWindow.h"
 #include "Theme.h"
 #include "WindowTab.h"
@@ -104,6 +105,8 @@ struct CommandPaletteWnd : WindowBase, PaletteSources {
     bool smartTabMode = false;
     bool stickyMode = false;
     bool recentPdfMode = false;
+    // Alt+Y lists one document class at a time: the class of the current tab
+    bool recentMarkdownMode = false;
     bool recentPdfClosing = false;
 
     void PreTranslate(WindowBase::PreTranslateEvent*);
@@ -114,7 +117,7 @@ struct CommandPaletteWnd : WindowBase, PaletteSources {
     void CollectStrings(MainWindow*);
     void CollectTabsRegular(MainWindow*, WindowTab* currTab);
     void CollectTabsMru(MainWindow*, WindowTab* currTab);
-    void CollectRecentPdfTabs(MainWindow*);
+    void CollectRecentDocTabs(MainWindow*);
     void CollectToc(MainWindow*);
     void CollectFavorites(MainWindow*);
     void CollectAnnotations(MainWindow*);
@@ -1044,7 +1047,7 @@ bool CommandPaletteWnd::Create(MainWindow* win, Str prefix, int smartTabAdvance)
     }
     tocMode = str::Eq(prefix, Str(kPalettePrefixTOC));
     if (recentPdfMode) {
-        CollectRecentPdfTabs(win);
+        CollectRecentDocTabs(win);
         if (len(tabs) == 0) {
             return false;
         }
@@ -1080,7 +1083,11 @@ bool CommandPaletteWnd::Create(MainWindow* win, Str prefix, int smartTabAdvance)
         args.isMultiLine = false;
         args.withBorder = false;
         args.cueText = StrL("Type a command");
-        args.text = recentPdfMode ? Str(Tr("Recent PDFs")) : prefix;
+        if (recentPdfMode) {
+            args.text = recentMarkdownMode ? Str(Tr("Recent Markdown")) : Str(Tr("Recent PDFs"));
+        } else {
+            args.text = prefix;
+        }
         args.font = PaletteFont(kPaletteQueryFontPx);
         args.isRtl = IsUIRtl();
         auto* c = new Edit();
@@ -1715,20 +1722,52 @@ void CommandPaletteWnd::CollectTabsMru(MainWindow* mainWin, WindowTab* currTab) 
     }
 }
 
-void CommandPaletteWnd::CollectRecentPdfTabs(MainWindow* mainWin) {
+static bool IsRecentTabMarkdown(WindowTab* tab) {
+    if (!tab) {
+        return false;
+    }
+    MarkdownModel* mm = tab->AsMarkdown();
+    if (mm) {
+        return !mm->isHtml;
+    }
+    if (len(tab->filePath) == 0) {
+        return false;
+    }
+    TempStr ext = path::GetExtTemp(tab->filePath);
+    return str::EqI(ext, StrL(".md")) || str::EqI(ext, StrL(".markdown"));
+}
+
+static bool IsRecentTabPdf(WindowTab* tab) {
+    if (!tab) {
+        return false;
+    }
+    EngineBase* engine = tab->GetEngine();
+    if (engine) {
+        return EngineMupdfIsPdf(engine);
+    }
+    return tab->tabState && tab->loadState != WindowTab::LoadState::Error &&
+           GuessFileTypeFromName(tab->filePath, true) == FileType::PDF;
+}
+
+// Alt+Y goes back through the documents of one class only: an open PDF plus a
+// Markdown tab keep independent lists, each RecentPdfTabLimit entries deep, so
+// the PDFs are never pushed out by Markdown documents (and the other way round).
+void CommandPaletteWnd::CollectRecentDocTabs(MainWindow* mainWin) {
     WindowTab* current = mainWin->CurrentTab();
     int limit = limitValue(gSettings->recentPdfTabLimit, 0, 100);
+    recentMarkdownMode = IsRecentTabMarkdown(current);
+    bool (*matches)(WindowTab*) = recentMarkdownMode ? IsRecentTabMarkdown : IsRecentTabPdf;
     auto* history = mainWin->tabSelectionHistory;
     if (history) {
         for (int i = len(*history) - 1; i >= 0 && len(tabs) < limit; i--) {
             WindowTab* tab = (*history)[i];
-            if (tab != current && mainWin->GetTabIdx(tab) >= 0 && EngineMupdfIsPdf(tab->GetEngine())) {
+            if (tab != current && mainWin->GetTabIdx(tab) >= 0 && matches(tab)) {
                 AppendTab(tabs, tab, current, currTabIdx);
             }
         }
     }
-    // Fill the remaining slots with open PDFs, including unloaded tabs restored
-    // from the previous session. Keep the recorded visit order first.
+    // Fill the remaining slots with open documents of the same class, including
+    // unloaded tabs restored from the previous session. Keep the visit order first.
     auto openTabs = mainWin->Tabs();
     int count = len(openTabs);
     int currentIndex = mainWin->GetTabIdx(current);
@@ -1745,11 +1784,7 @@ void CommandPaletteWnd::CollectRecentPdfTabs(MainWindow* mainWin) {
         if (tab == current || alreadyAdded) {
             continue;
         }
-        EngineBase* engine = tab->GetEngine();
-        bool isPdf = engine ? EngineMupdfIsPdf(engine)
-                            : tab->tabState && tab->loadState != WindowTab::LoadState::Error &&
-                                  GuessFileTypeFromName(tab->filePath, true) == FileType::PDF;
-        if (isPdf) {
+        if (matches(tab)) {
             AppendTab(tabs, tab, current, currTabIdx);
         }
     }

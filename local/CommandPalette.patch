@@ -1,23 +1,33 @@
 --- /tmp/sumatra-work-20261209/sumatrapdf/src/CommandPalette.cpp	2026-11-06 21:32:22.000000000 +0800
-+++ /cluster/home/it_stu107/for_antigravity/sumatrapdf-markdown-20261209/repo/local/CommandPalette.cpp	2026-12-09 11:33:08.000000000 +0800
-@@ -103,6 +103,8 @@
++++ local/CommandPalette.cpp	2026-12-09 15:32:07.000000000 +0800
+@@ -25,6 +25,7 @@
+ #include "DocController.h"
+ #include "EngineBase.h"
+ #include "DisplayModel.h"
++#include "MarkdownModel.h"
+ #include "MainWindow.h"
+ #include "Theme.h"
+ #include "WindowTab.h"
+@@ -103,6 +104,10 @@
      bool thumbnailMode = false;
      bool smartTabMode = false;
      bool stickyMode = false;
 +    bool recentPdfMode = false;
++    // Alt+Y lists one document class at a time: the class of the current tab
++    bool recentMarkdownMode = false;
 +    bool recentPdfClosing = false;
  
      void PreTranslate(WindowBase::PreTranslateEvent*);
      void OnKeyDown(KeyEvent*);
-@@ -112,6 +114,7 @@
+@@ -112,6 +117,7 @@
      void CollectStrings(MainWindow*);
      void CollectTabsRegular(MainWindow*, WindowTab* currTab);
      void CollectTabsMru(MainWindow*, WindowTab* currTab);
-+    void CollectRecentPdfTabs(MainWindow*);
++    void CollectRecentDocTabs(MainWindow*);
      void CollectToc(MainWindow*);
      void CollectFavorites(MainWindow*);
      void CollectAnnotations(MainWindow*);
-@@ -224,6 +227,7 @@
+@@ -224,6 +230,7 @@
  CommandPaletteWnd* gCommandPaletteWnd = nullptr;
  static int gPaletteOpDepth = 0;
  static HWND gHwndToActivateOnClose = nullptr;
@@ -25,7 +35,7 @@
  static WindowTab* gTabToSelectOnClose = nullptr;
  static i32 gCmdIdToExecOnClose = 0;
  // canvas mouse position when the palette was opened, as WM_COMMAND LPARAM
-@@ -277,7 +281,8 @@
+@@ -277,7 +284,8 @@
      if (gTabToSelectOnClose) {
          WindowTab* tab = gTabToSelectOnClose;
          gTabToSelectOnClose = nullptr;
@@ -35,7 +45,7 @@
              SelectTabInWindow(tab);
          }
      }
-@@ -304,6 +309,7 @@
+@@ -304,6 +312,7 @@
      if (!gCommandPaletteWnd) {
          return;
      }
@@ -43,7 +53,7 @@
      gCmdIdToExecOnClose = cmdId;
      if (IsMainWindowValidAndNotClosing(gCommandPaletteWnd->win)) {
          HighlightTab(gCommandPaletteWnd->win, nullptr);
-@@ -638,7 +644,7 @@
+@@ -638,7 +647,7 @@
      }
  
      if (ev->vkey == VK_DELETE) {
@@ -52,7 +62,7 @@
              ev->didHandle = true;
          }
          // not a removable list item: let the edit control process Delete
-@@ -745,7 +751,7 @@
+@@ -745,7 +754,7 @@
  // smart-tab releases Ctrl after the palette is open; key-downs go via onKeyDown
  void CommandPaletteWnd::PreTranslate(WindowBase::PreTranslateEvent* ev) {
      MSG& msg = *ev->msg;
@@ -61,7 +71,7 @@
          if (!stickyMode) {
              ExecuteCurrentSelection();
          }
-@@ -755,7 +761,7 @@
+@@ -755,7 +764,7 @@
  
  void CommandPaletteWnd::ExecuteCurrentSelection() {
      int idx = listBox->GetCurrentSelection();
@@ -70,7 +80,7 @@
          return;
      }
      auto* m = (ListBoxModelCP*)listBox->model;
-@@ -936,7 +942,14 @@
+@@ -936,7 +945,14 @@
      Color colBg = ThemeWindowControlBackgroundColor();
      Color colMuted = ThemeWindowDarkerTextColor();
      PaletteHint hints[kPaletteMaxHints];
@@ -86,7 +96,7 @@
      for (int i = 0; i < nHelp; i++) {
          helpRow->AddChild(NewKeyHint(PaletteFont(kPaletteHintFontPx), hints[i].key, hints[i].desc, colMuted, colBg));
      }
-@@ -973,7 +986,8 @@
+@@ -973,7 +989,8 @@
      }
      int shown = listBox->model ? listBox->model->ItemsCount() : 0;
      Str prev = countText->s;
@@ -96,13 +106,13 @@
      if (str::Eq(prev, count)) {
          return;
      }
-@@ -1029,7 +1043,14 @@
+@@ -1029,7 +1046,14 @@
          smartTabMode = smartTabAdvance != 0;
      }
      tocMode = str::Eq(prefix, Str(kPalettePrefixTOC));
 -    CollectStrings(win);
 +    if (recentPdfMode) {
-+        CollectRecentPdfTabs(win);
++        CollectRecentDocTabs(win);
 +        if (len(tabs) == 0) {
 +            return false;
 +        }
@@ -112,16 +122,20 @@
      {
          CreateCustomArgs args;
          args.visible = false;
-@@ -1059,7 +1080,7 @@
+@@ -1059,7 +1083,11 @@
          args.isMultiLine = false;
          args.withBorder = false;
          args.cueText = StrL("Type a command");
 -        args.text = prefix;
-+        args.text = recentPdfMode ? Str(Tr("Recent PDFs")) : prefix;
++        if (recentPdfMode) {
++            args.text = recentMarkdownMode ? Str(Tr("Recent Markdown")) : Str(Tr("Recent PDFs"));
++        } else {
++            args.text = prefix;
++        }
          args.font = PaletteFont(kPaletteQueryFontPx);
          args.isRtl = IsUIRtl();
          auto* c = new Edit();
-@@ -1067,8 +1088,12 @@
+@@ -1067,8 +1095,12 @@
          c->maxDx = 150;
          HWND ok = c->Create(args);
          ReportIf(!ok);
@@ -135,7 +149,7 @@
          vbox->AddChild(new Padding(c, DpiScaledInsets(kPaletteQueryPadDy, kPalettePadDx)));
          vbox->AddChild(NewPaletteRule());
      }
-@@ -1104,7 +1129,7 @@
+@@ -1104,7 +1136,7 @@
          listBox = c;
          overlay->AddChild(c);
  
@@ -144,7 +158,7 @@
              thumbnailCtrl = new PageThumbnailsCtrl(win, font, GetDpi(), ThumbnailsHost::Palette);
              thumbnailCtrl->onPageOpened = MkFunc0Void(ClosePaletteAfterThumbnail);
              thumbnailCtrl->SetIsVisible(false);
-@@ -1166,7 +1191,10 @@
+@@ -1166,7 +1198,10 @@
      EditSetCursorPosAtEnd(editQuery);
      if (smartTabMode) {
          int nItems = listBox->model->ItemsCount();
@@ -156,7 +170,7 @@
          CommandPaletteSetCurrentSelection(this, tabToSelect);
      } else if (tocMode) {
          int nItems = listBox->model->ItemsCount();
-@@ -1180,7 +1208,7 @@
+@@ -1180,7 +1215,7 @@
      return true;
  }
  
@@ -165,7 +179,7 @@
      if (gCommandPaletteWnd) {
          if (gCommandPaletteWnd->hwnd && IsWindow(gCommandPaletteWnd->hwnd)) {
              HwndSetFocus(gCommandPaletteWnd->hwnd);
-@@ -1205,12 +1233,82 @@
+@@ -1205,12 +1240,82 @@
          MkMethod1<CommandPaletteWnd, WindowBase::PreTranslateEvent*, &CommandPaletteWnd::PreTranslate>(wnd);
      wnd->SetFont(GetAppBiggerFont());
      wnd->win = win;
@@ -250,25 +264,57 @@
  void CommandPaletteUpdateTheme() {
      CommandPaletteWnd* wnd = gCommandPaletteWnd;
      if (!wnd || !wnd->hwnd) {
-@@ -1616,6 +1714,46 @@
+@@ -1616,6 +1721,74 @@
          }
      }
  }
 +
-+void CommandPaletteWnd::CollectRecentPdfTabs(MainWindow* mainWin) {
++static bool IsRecentTabMarkdown(WindowTab* tab) {
++    if (!tab) {
++        return false;
++    }
++    MarkdownModel* mm = tab->AsMarkdown();
++    if (mm) {
++        return !mm->isHtml;
++    }
++    if (len(tab->filePath) == 0) {
++        return false;
++    }
++    TempStr ext = path::GetExtTemp(tab->filePath);
++    return str::EqI(ext, StrL(".md")) || str::EqI(ext, StrL(".markdown"));
++}
++
++static bool IsRecentTabPdf(WindowTab* tab) {
++    if (!tab) {
++        return false;
++    }
++    EngineBase* engine = tab->GetEngine();
++    if (engine) {
++        return EngineMupdfIsPdf(engine);
++    }
++    return tab->tabState && tab->loadState != WindowTab::LoadState::Error &&
++           GuessFileTypeFromName(tab->filePath, true) == FileType::PDF;
++}
++
++// Alt+Y goes back through the documents of one class only: an open PDF plus a
++// Markdown tab keep independent lists, each RecentPdfTabLimit entries deep, so
++// the PDFs are never pushed out by Markdown documents (and the other way round).
++void CommandPaletteWnd::CollectRecentDocTabs(MainWindow* mainWin) {
 +    WindowTab* current = mainWin->CurrentTab();
 +    int limit = limitValue(gSettings->recentPdfTabLimit, 0, 100);
++    recentMarkdownMode = IsRecentTabMarkdown(current);
++    bool (*matches)(WindowTab*) = recentMarkdownMode ? IsRecentTabMarkdown : IsRecentTabPdf;
 +    auto* history = mainWin->tabSelectionHistory;
 +    if (history) {
 +        for (int i = len(*history) - 1; i >= 0 && len(tabs) < limit; i--) {
 +            WindowTab* tab = (*history)[i];
-+            if (tab != current && mainWin->GetTabIdx(tab) >= 0 && EngineMupdfIsPdf(tab->GetEngine())) {
++            if (tab != current && mainWin->GetTabIdx(tab) >= 0 && matches(tab)) {
 +                AppendTab(tabs, tab, current, currTabIdx);
 +            }
 +        }
 +    }
-+    // Fill the remaining slots with open PDFs, including unloaded tabs restored
-+    // from the previous session. Keep the recorded visit order first.
++    // Fill the remaining slots with open documents of the same class, including
++    // unloaded tabs restored from the previous session. Keep the visit order first.
 +    auto openTabs = mainWin->Tabs();
 +    int count = len(openTabs);
 +    int currentIndex = mainWin->GetTabIdx(current);
@@ -285,11 +331,7 @@
 +        if (tab == current || alreadyAdded) {
 +            continue;
 +        }
-+        EngineBase* engine = tab->GetEngine();
-+        bool isPdf = engine ? EngineMupdfIsPdf(engine)
-+                            : tab->tabState && tab->loadState != WindowTab::LoadState::Error &&
-+                                  GuessFileTypeFromName(tab->filePath, true) == FileType::PDF;
-+        if (isPdf) {
++        if (matches(tab)) {
 +            AppendTab(tabs, tab, current, currTabIdx);
 +        }
 +    }
