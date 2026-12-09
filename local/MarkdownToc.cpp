@@ -728,20 +728,20 @@ body.md-ws-enabled.ws-collapsed #md-ws-sidebar {
   border-bottom: 1px solid var(--code-border, var(--border));
   flex-shrink: 0;
 }
-.ws-dir-path {
-  font-size: 11px;
+.ws-dir-status {
   color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+}
+.ws-dir-status:empty {
+  display: none;
 }
 .ws-filter-row {
   display: flex;
   align-items: center;
   gap: 5px;
 }
-#md-ws-filter {
+#md-ws-dirpath, #md-ws-filter {
   flex: 1;
   min-width: 0;
   height: 25px;
@@ -753,7 +753,7 @@ body.md-ws-enabled.ws-collapsed #md-ws-sidebar {
   font-size: 12px;
   outline: none;
 }
-#md-ws-filter:focus {
+#md-ws-dirpath:focus, #md-ws-filter:focus {
   border-color: var(--link);
 }
 .ws-file-row {
@@ -1648,6 +1648,8 @@ static const char kMdReaderJs[] = R"JS(
     } catch (e) {}
   }
 
+)JS"
+R"JS(
   function initWorkspace() {
     var sidebar = document.getElementById("md-ws-sidebar");
     if (!sidebar) { return; }
@@ -1664,7 +1666,9 @@ static const char kMdReaderJs[] = R"JS(
     var upBtn = document.getElementById("md-ws-up");
     var homeBtn = document.getElementById("md-ws-home");
     var refreshBtn = document.getElementById("md-ws-refresh");
+    var dirForm = document.getElementById("md-ws-dirform");
     var dirPathEl = document.getElementById("md-ws-dirpath");
+    var dirStatusEl = document.getElementById("md-ws-dirstatus");
     var filterInput = document.getElementById("md-ws-filter");
     var mdOnlyBtn = document.getElementById("md-ws-mdonly");
     var filesListEl = document.getElementById("md-ws-files");
@@ -1679,6 +1683,9 @@ static const char kMdReaderJs[] = R"JS(
     if (upBtn) { upBtn.title = "\u4e0a\u7ea7\u76ee\u5f55"; }
     if (homeBtn) { homeBtn.title = "\u56de\u5230\u5f53\u524d\u6587\u4ef6\u76ee\u5f55"; }
     if (refreshBtn) { refreshBtn.title = "\u5237\u65b0\u76ee\u5f55"; }
+    dirPathEl.placeholder = "\u8f93\u5165\u76ee\u5f55\u8def\u5f84";
+    dirPathEl.setAttribute("aria-label", dirPathEl.placeholder);
+    dirForm.querySelector("button").title = "\u8df3\u8f6c\u5230\u76ee\u5f55";
     if (filterInput) { filterInput.placeholder = "\u7b5b\u9009\u6587\u4ef6..."; }
     if (mdOnlyBtn) {
       mdOnlyBtn.textContent = "MD";
@@ -1819,6 +1826,7 @@ static const char kMdReaderJs[] = R"JS(
     var homeDir = "";
     var curDir = "";
     var parentDir = "";
+    var activeRequest = null;
     var allEntries = [];
     var mdOnly = false;
     try { mdOnly = localStorage.getItem("sumatra.md.ws.mdOnly") === "1"; } catch (e) {}
@@ -1826,30 +1834,14 @@ static const char kMdReaderJs[] = R"JS(
 
     function splitDirSegments(dirPath) {
       var segs = [];
-      if (!dirPath) { return segs; }
-      var unc = dirPath.match(/^(\\\\[^\\/]+\\[^\\/]+)(.*)$/);
-      var drv = !unc ? dirPath.match(/^([A-Za-z]:)([\\/]?)(.*)$/) : null;
-      var posix = (!unc && !drv && dirPath.charAt(0) === "/");
-      var sep = dirPath.indexOf("\\") >= 0 ? "\\" : "/";
-      var acc = "";
-      var rest = dirPath;
-      if (unc) {
-        acc = unc[1];
-        segs.push({ label: unc[1], path: acc });
-        rest = unc[2] || "";
-      } else if (drv) {
-        acc = drv[1] + (drv[2] || "\\");
-        segs.push({ label: drv[1], path: acc });
-        rest = drv[3] || "";
-        acc = drv[1];
-      } else if (posix) {
-        acc = "";
-        segs.push({ label: "/", path: "/" });
-        rest = dirPath.substring(1);
-      }
-      rest.split(/[\\/]+/).forEach(function (part) {
+      var root = dirPath.match(/^(\\\\\?\\UNC\\[^\\]+\\[^\\]+|\\\\[^\\]+\\[^\\]+|(?:\\\\\?\\)?[A-Za-z]:\\)/i);
+      if (!root) { return segs; }
+      var acc = root[0];
+      var label = acc.replace(/^\\\\\?\\UNC\\/i, "\\\\").replace(/^\\\\\?\\/, "").replace(/\\$/, "");
+      segs.push({ label: label, path: acc });
+      dirPath.slice(acc.length).split("\\").forEach(function (part) {
         if (!part) { return; }
-        acc = acc ? (acc + sep + part) : (posix ? ("/" + part) : part);
+        acc += (acc.endsWith("\\") ? "" : "\\") + part;
         segs.push({ label: part, path: acc });
       });
       return segs;
@@ -1893,9 +1885,11 @@ static const char kMdReaderJs[] = R"JS(
       crumbsEl.scrollLeft = crumbsEl.scrollWidth;
     }
 
+)JS"
+R"JS(
     function renderFiles() {
       if (!filesListEl) { return; }
-      filesListEl.innerHTML = "";
+      var fragment = document.createDocumentFragment();
       var q = filterInput ? filterInput.value.trim().toLowerCase() : "";
       var shown = allEntries.filter(function (en) {
         if (mdOnly && !en.isDir && !en.isMd) { return false; }
@@ -1905,8 +1899,8 @@ static const char kMdReaderJs[] = R"JS(
       if (shown.length === 0) {
         var emptyEl = document.createElement("div");
         emptyEl.className = "ws-empty";
-        emptyEl.textContent = "\u76ee\u5f55\u4e3a\u7a7a";
-        filesListEl.appendChild(emptyEl);
+        emptyEl.textContent = q || mdOnly ? "\u65e0\u5339\u914d\u9879" : "\u76ee\u5f55\u4e3a\u7a7a";
+        filesListEl.replaceChildren(emptyEl);
         return;
       }
       shown.forEach(function (en) {
@@ -1947,40 +1941,86 @@ static const char kMdReaderJs[] = R"JS(
           row.appendChild(winBtn);
         }
 
-        row.addEventListener("click", function (ev) {
+        function openEntry(ev) {
           if (en.isDir) {
             loadDir(en.path);
           } else {
             notifyHost("mdOpenFile", [en.path, ev.shiftKey ? "window" : "tab"]);
           }
+        }
+        row.tabIndex = 0;
+        row.addEventListener("click", openEntry);
+        row.addEventListener("keydown", function (ev) {
+          if (ev.target === row && ev.key === "Enter") {
+            openEntry(ev);
+          }
         });
-        filesListEl.appendChild(row);
+        fragment.appendChild(row);
       });
+      filesListEl.replaceChildren(fragment);
     }
 
     function loadDir(dirPath) {
-      var url = "https://sumatrapdf.markdown/_md_api/list.json" +
-        (dirPath ? ("?dir=" + encodeURIComponent(dirPath)) : "");
-      fetch(url).then(function (r) { return r.json(); }).then(function (data) {
-        if (!data) { return; }
-        curDir = data.dir || dirPath || "";
+      if (activeRequest) { activeRequest.abort(); }
+      var request = new AbortController();
+      activeRequest = request;
+      var url = "https://sumatrapdf.markdown/_md_api/list/" + encodeURIComponent(dirPath || "") + ".json";
+      dirStatusEl.textContent = "\u6b63\u5728\u52a0\u8f7d\u2026";
+      filesListEl.setAttribute("aria-busy", "true");
+      dirPathEl.removeAttribute("aria-invalid");
+
+      fetch(url, { cache: "no-store", signal: request.signal }).then(function (r) {
+        if (!r.ok) { throw new Error("Directory unavailable"); }
+        return r.json();
+      }).then(function (data) {
+        if (activeRequest !== request) { return; }
+        if (!data.dir || !Array.isArray(data.entries)) { throw new Error("Invalid directory response"); }
+        var dirChanged = data.dir !== curDir;
+        curDir = data.dir;
         parentDir = data.parent || "";
-        homeDir = data.fileDir || homeDir;
-        curFile = data.file || curFile;
-        allEntries = Array.isArray(data.entries) ? data.entries : [];
-        if (dirPathEl) {
-          dirPathEl.textContent = curDir;
-          dirPathEl.title = curDir;
+        homeDir = data.fileDir || "";
+        curFile = data.file || "";
+        allEntries = data.entries;
+        dirPathEl.value = curDir;
+        dirPathEl.title = curDir;
+        upBtn.disabled = !parentDir;
+        homeBtn.disabled = !homeDir || homeDir === curDir;
+        dirStatusEl.textContent = "";
+        if (dirChanged) {
+          filterInput.value = "";
+          filesListEl.scrollTop = 0;
         }
-        if (upBtn) { upBtn.disabled = !parentDir || parentDir === curDir; }
-        if (homeBtn) { homeBtn.classList.toggle("active", !!(homeDir && curDir && homeDir !== curDir)); }
+        renderBreadcrumbs(curFile, curDir, curDir === homeDir ? curFile.split("\\").pop() : "");
         renderFiles();
       }).catch(function () {
-        if (filesListEl) {
-          filesListEl.innerHTML = '<div class="ws-empty">\u52a0\u8f7d\u5931\u8d25</div>';
+        if (activeRequest !== request) { return; }
+        dirPathEl.setAttribute("aria-invalid", "true");
+        dirStatusEl.textContent = "\u65e0\u6cd5\u6253\u5f00\u76ee\u5f55" + (dirPath ? " \u00b7 " + dirPath : "");
+      }).finally(function () {
+        if (activeRequest === request) {
+          activeRequest = null;
+          filesListEl.setAttribute("aria-busy", "false");
         }
       });
     }
+
+    dirForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var target = dirPathEl.value.trim().replace(/\//g, "\\").replace(/^"(.*)"$/, "$1");
+      if (!target) { return; }
+      if (/^[A-Za-z]:$/.test(target)) { target += "\\"; }
+      if (!/^(?:[A-Za-z]:\\|\\\\)/.test(target) && curDir) {
+        target = curDir + (curDir.endsWith("\\") ? "" : "\\") + target;
+      }
+      loadDir(target);
+    });
+    dirPathEl.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") {
+        dirPathEl.value = curDir;
+        dirPathEl.removeAttribute("aria-invalid");
+        if (!activeRequest) { dirStatusEl.textContent = ""; }
+      }
+    });
 
     if (upBtn) {
       upBtn.addEventListener("click", function () {
@@ -1994,7 +2034,7 @@ static const char kMdReaderJs[] = R"JS(
     }
     if (refreshBtn) {
       refreshBtn.addEventListener("click", function () {
-        loadDir(curDir || homeDir);
+        loadDir(curDir);
       });
     }
     if (filterInput) {
@@ -2028,56 +2068,25 @@ static const char kMdReaderJs[] = R"JS(
       });
     }
 
-    function applyThemeInstant(t) {
-      var palettes = {
-        light: { bg: "#ffffff", fg: "#1f2328", link: "#0969da", muted: "#57606a", border: "#d0d7de", codeBg: "#f6f8fa", codeBorder: "#e5e9ef", tableAlt: "#f6f8fa" },
-        sepia: { bg: "#f4ecd8", fg: "#3b3024", link: "#8b4513", muted: "#6f5e4d", border: "#d8cbb0", codeBg: "#ebe0c7", codeBorder: "#ded1b5", tableAlt: "#efe5cf" },
-        dark:  { bg: "#0d1117", fg: "#e6edf3", link: "#4493f8", muted: "#9198a1", border: "#30363d", codeBg: "#161b22", codeBorder: "#282e36", tableAlt: "#161b22" }
-      };
-      var p = palettes[t];
-      if (!p) {
-        setTimeout(function () { location.reload(); }, 60);
-        return;
-      }
-      var st = document.documentElement.style;
-      st.setProperty("--bg", p.bg);
-      st.setProperty("--fg", p.fg);
-      st.setProperty("--link", p.link);
-      st.setProperty("--muted", p.muted);
-      st.setProperty("--border", p.border);
-      st.setProperty("--code-bg", p.codeBg);
-      st.setProperty("--code-border", p.codeBorder);
-      st.setProperty("--table-alt", p.tableAlt);
+    var root = document.documentElement;
+    function setReaderTheme(theme) {
+      root.dataset.mdTheme = theme;
+      themeSel.value = theme;
     }
+    window.__sumatraSetMarkdownTheme = setReaderTheme;
+    setReaderTheme(root.dataset.mdTheme);
+    themeSel.addEventListener("change", function () {
+      setReaderTheme(themeSel.value);
+      notifyHost("mdSetPref", ["theme", themeSel.value]);
+    });
+    widthSel.value = root.dataset.mdWidth;
+    widthSel.addEventListener("change", function () {
+      var width = widthSel.value;
+      notifyHost("mdSetPref", ["maxWidth", width]);
+      root.style.setProperty("--md-max-width", width === "0" ? "none" : (width + "px"));
+    });
 
-    if (themeSel) {
-      themeSel.addEventListener("change", function () {
-        var val = themeSel.value;
-        notifyHost("mdSetPref", ["theme", val]);
-        applyThemeInstant(val);
-      });
-    }
-    if (widthSel) {
-      widthSel.addEventListener("change", function () {
-        var val = widthSel.value;
-        notifyHost("mdSetPref", ["maxWidth", val]);
-        document.documentElement.style.setProperty("--md-max-width", val === "0" ? "none" : (val + "px"));
-      });
-    }
-
-    fetch("https://sumatrapdf.markdown/_md_api/info.json")
-      .then(function (r) { return r.json(); })
-      .then(function (info) {
-        if (!info) { return; }
-        curFile = info.file || "";
-        homeDir = info.dir || "";
-        if (themeSel && info.theme) { themeSel.value = info.theme; }
-        if (widthSel && typeof info.maxWidth === "number") {
-          widthSel.value = String(info.maxWidth);
-        }
-        renderBreadcrumbs(curFile, homeDir, info.name || "");
-        if (homeDir) { loadDir(homeDir); }
-      }).catch(function () {});
+    loadDir();
   }
 
   function reportReaderState() {
@@ -2127,13 +2136,22 @@ Str MdReaderRunJs() {
     return Str(kMdReaderJs, (int)(sizeof(kMdReaderJs) - 1));
 }
 
-static TempStr MarkdownPageCssTemp() {
+Str MarkdownReaderTheme() {
+    Str theme = gSettings ? gSettings->markdownUI.theme : Str{};
+    for (Str valid : {StrL("light"), StrL("dark"), StrL("sepia")}) {
+        if (str::EqI(theme, valid)) {
+            return valid;
+        }
+    }
+    return StrL("auto");
+}
+
+static void AppendThemeCss(str::Builder& css, Str theme) {
     Color bgCol;
     Color txtCol = ThemePageRenderColors(bgCol);
     bool dark = !IsLightColor(bgCol);
     bool isDefault = (bgCol == kColWhite) && (txtCol == kColBlack);
 
-    Str theme = gSettings ? gSettings->markdownUI.theme : StrL("auto");
     TempStr bg;
     Str fg, link, muted, border, codeBg, codeBorder, tableAlt, markBg, markFg;
     if (str::EqI(theme, StrL("light"))) {
@@ -2185,7 +2203,27 @@ static TempStr MarkdownPageCssTemp() {
         markFg = dark ? StrL("#1f2328") : fg;
     }
 
-    int maxW = (gSettings && gSettings->markdownUI.maxWidth >= 0) ? gSettings->markdownUI.maxWidth : 840;
+    TempStr cssVars = fmt(
+        "--bg:%s; --fg:%s; --link:%s; --muted:%s; --border:%s; --code-bg:%s; --code-border:%s; --table-alt:%s; "
+        "--mark:%s; --mark-fg:%s;",
+        bg, fg, link, muted, border, codeBg, codeBorder, tableAlt, markBg, markFg);
+    Str syntax = dark ? StrL(
+                            "--syntax-comment:#8b949e; --syntax-keyword:#ff7b72; --syntax-string:#a5d6ff; "
+                            "--syntax-constant:#79c0ff; --syntax-function:#d2a8ff; --syntax-type:#d2a8ff; "
+                            "--syntax-variable:#ffa657; --syntax-tag:#7ee787;")
+                      : StrL(
+                            "--syntax-comment:#6e7781; --syntax-keyword:#cf222e; --syntax-string:#0a3069; "
+                            "--syntax-constant:#0550ae; --syntax-function:#8250df; --syntax-type:#8250df; "
+                            "--syntax-variable:#953800; --syntax-tag:#116329;");
+    css.Append(fmt(":root[data-md-theme=\"%s\"] { %s %s }\n", theme, cssVars, syntax));
+}
+
+static int MarkdownReaderWidth() {
+    return (gSettings && gSettings->markdownUI.maxWidth >= 0) ? gSettings->markdownUI.maxWidth : 840;
+}
+
+static TempStr MarkdownPageCssTemp() {
+    int maxW = MarkdownReaderWidth();
     TempStr maxWidthCss = (maxW == 0) ? str::DupTemp(StrL("none")) : fmt("%dpx", maxW);
     int fontPx = (gSettings && gSettings->markdownUI.fontSize >= 10 && gSettings->markdownUI.fontSize <= 48)
                      ? gSettings->markdownUI.fontSize
@@ -2198,19 +2236,14 @@ static TempStr MarkdownPageCssTemp() {
                           ? fmt("\"%s\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif", customFont)
                           : str::DupTemp(StrL("-apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Microsoft YaHei UI\", \"PingFang SC\", Helvetica, Arial, sans-serif"));
 
-    TempStr cssVars = fmt(
-        "--bg:%s; --fg:%s; --link:%s; --muted:%s; --border:%s; --code-bg:%s; --code-border:%s; --table-alt:%s; "
-        "--mark:%s; --mark-fg:%s; --md-max-width:%s; --md-font-size:%dpx; --md-line-height:%.2f; --md-font:%s;",
-        bg, fg, link, muted, border, codeBg, codeBorder, tableAlt, markBg, markFg, maxWidthCss, fontPx, lh, fontCss);
-    Str syntax = dark ? StrL(
-                            "--syntax-comment:#8b949e; --syntax-keyword:#ff7b72; --syntax-string:#a5d6ff; "
-                            "--syntax-constant:#79c0ff; --syntax-function:#d2a8ff; --syntax-type:#d2a8ff; "
-                            "--syntax-variable:#ffa657; --syntax-tag:#7ee787;")
-                      : StrL(
-                            "--syntax-comment:#6e7781; --syntax-keyword:#cf222e; --syntax-string:#0a3069; "
-                            "--syntax-constant:#0550ae; --syntax-function:#8250df; --syntax-type:#8250df; "
-                            "--syntax-variable:#953800; --syntax-tag:#116329;");
-    return fmt(":root { %s %s }\n%s", cssVars, syntax, Str(kMarkdownPageCssBody));
+    str::Builder css;
+    css.Append(fmt(":root { --md-max-width:%s; --md-font-size:%dpx; --md-line-height:%.2f; --md-font:%s; }\n",
+                   maxWidthCss, fontPx, lh, fontCss));
+    for (Str theme : {StrL("auto"), StrL("light"), StrL("dark"), StrL("sepia")}) {
+        AppendThemeCss(css, theme);
+    }
+    css.Append(Str(kMarkdownPageCssBody));
+    return ToStrTemp(css);
 }
 
 // Markdown pages are exposed to WebView2 as generated .html resources. Keep
@@ -2745,8 +2778,10 @@ Str MarkdownToHtmlPage(Str markdown) {
     counts.math = mathCount;
 
     str::Builder html;
+    html.Append(fmt("<!DOCTYPE html><html data-md-theme=\"%s\" data-md-width=\"%d\">",
+                    MarkdownReaderTheme(), MarkdownReaderWidth()));
     html.Append(
-        StrL("<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
+        StrL("<head><meta charset=\"utf-8\">"
              "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"));
     html.Append(Str(kMarkdownCsp, (int)(sizeof(kMarkdownCsp) - 1)));
     if (counts.math > 0) {
@@ -2779,13 +2814,17 @@ Str MarkdownToHtmlPage(Str markdown) {
         "<div class=\"ws-pane-hdr\">"
         "<span id=\"md-ws-files-title\" class=\"ws-pane-title\">Files</span>"
         "<div class=\"ws-pane-actions\">"
-        "<button id=\"md-ws-up\" class=\"ws-btn\" type=\"button\">&#8593;</button>"
-        "<button id=\"md-ws-home\" class=\"ws-btn\" type=\"button\">&#8982;</button>"
+        "<button id=\"md-ws-up\" class=\"ws-btn\" type=\"button\" disabled>&#8593;</button>"
+        "<button id=\"md-ws-home\" class=\"ws-btn\" type=\"button\" disabled>&#8982;</button>"
         "<button id=\"md-ws-refresh\" class=\"ws-btn\" type=\"button\">&#8635;</button>"
         "</div>"
         "</div>"
         "<div class=\"ws-dir-bar\">"
-        "<div id=\"md-ws-dirpath\" class=\"ws-dir-path\"></div>"
+        "<form id=\"md-ws-dirform\" class=\"ws-filter-row\">"
+        "<input id=\"md-ws-dirpath\" type=\"text\" autocomplete=\"off\" spellcheck=\"false\">"
+        "<button class=\"ws-btn\" type=\"submit\">&#8629;</button>"
+        "</form>"
+        "<div id=\"md-ws-dirstatus\" class=\"ws-dir-status\" role=\"status\"></div>"
         "<div class=\"ws-filter-row\">"
         "<input id=\"md-ws-filter\" type=\"text\" autocomplete=\"off\">"
         "<button id=\"md-ws-mdonly\" class=\"ws-btn\" type=\"button\">MD</button>"

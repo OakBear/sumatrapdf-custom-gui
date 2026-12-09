@@ -1,5 +1,5 @@
---- /tmp/sumatra-work-20261209/sumatrapdf/src/shared/SumatraPDFCommon.cpp	2026-11-06 21:32:22.000000000 +0800
-+++ /cluster/home/it_stu107/for_antigravity/sumatrapdf-markdown-20261209/repo/local/SumatraPDFCommon.cpp	2026-12-09 09:47:26.000000000 +0800
+--- a/src/shared/SumatraPDFCommon.cpp
++++ b/src/shared/SumatraPDFCommon.cpp
 @@ -651,7 +651,20 @@
  static TempStr PageInfoBarRightTemp(MainWindow* win) {
      DocController* ctrl = win->ctrl;
@@ -22,15 +22,25 @@
      }
      DisplayModel* dm = ctrl->AsFixed();
      EngineBase* engine = dm ? dm->GetEngine() : nullptr;
-@@ -3433,6 +3446,11 @@
+@@ -3423,6 +3436,12 @@
+     return dx + kSplitterDx;
+ }
+ 
++Str MarkdownStyleSnapshot() {
++    const auto& md = gSettings->markdownUI;
++    return str::Format(nullptr, "%d|%d|%.2f|%s|%s|%d|%d", md.maxWidth, md.fontSize, md.lineHeight,
++                       md.fontName, md.theme, (int)md.showFrontMatter, (int)md.enableMath);
++}
++
+ SettingsApplyState GetSettingsApplyState() {
+     Settings* p = gSettings;
+     SettingsApplyState s;
+@@ -3433,6 +3452,8 @@
      s.chmUseFixedPageUI = p->chmUI.useFixedPageUI;
      s.markdownUseFixedPageUI = p->markdownUI.useFixedPageUI;
      s.markdownPreserveLineBreaks = p->markdownUI.preserveLineBreaks;
 +    s.markdownFolderBookMode = p->markdownUI.folderBookMode;
-+    s.markdownStyle = fmt("%d|%d|%.2f|%s|%s|%d|%d", p->markdownUI.maxWidth, p->markdownUI.fontSize,
-+                          p->markdownUI.lineHeight, p->markdownUI.fontName ? p->markdownUI.fontName : StrL(""),
-+                          p->markdownUI.theme ? p->markdownUI.theme : StrL(""), (int)p->markdownUI.showFrontMatter,
-+                          (int)p->markdownUI.enableMath);
++    s.markdownStyle = MarkdownStyleSnapshot();
      s.explorerQuickLook = p->explorerQuickLook;
      s.ebookLayout = EbookLayoutSnapshot();
      s.aiChatStyle = AIChatStyleSnapshot();

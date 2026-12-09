@@ -1,5 +1,5 @@
---- /tmp/sumatra-work-20261209/sumatrapdf/src/SumatraPDF.h	2026-11-06 21:32:22.000000000 +0800
-+++ /cluster/home/it_stu107/for_antigravity/sumatrapdf-markdown-20261209/repo/local/SumatraPDF.h	2026-12-09 09:47:26.000000000 +0800
+--- a/src/SumatraPDF.h
++++ b/src/SumatraPDF.h
 @@ -317,6 +317,8 @@
      bool chmUseFixedPageUI = false;
      bool markdownUseFixedPageUI = false;
@@ -9,3 +9,11 @@
      bool explorerQuickLook = false;
      // owned copy of the ebook layout inputs; ApplyChangedSettingsAndRelayout frees it
      Str ebookLayout;
+@@ -325,6 +327,7 @@
+     // owned copy of ThumbnailsType; freed the same way
+     Str thumbnailsType;
+ };
++Str MarkdownStyleSnapshot();
+ SettingsApplyState GetSettingsApplyState();
+ void ApplyChangedSettingsAndRelayout(const SettingsApplyState& before);
+ 

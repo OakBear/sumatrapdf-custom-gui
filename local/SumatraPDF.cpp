@@ -9782,10 +9782,7 @@ void ApplyChangedSettingsAndRelayout(const SettingsApplyState& before) {
             }
         }
     }
-    Str nowMdStyle = fmt("%d|%d|%.2f|%s|%s|%d|%d", p->markdownUI.maxWidth, p->markdownUI.fontSize,
-                         p->markdownUI.lineHeight, p->markdownUI.fontName ? p->markdownUI.fontName : StrL(""),
-                         p->markdownUI.theme ? p->markdownUI.theme : StrL(""), (int)p->markdownUI.showFrontMatter,
-                         (int)p->markdownUI.enableMath);
+    Str nowMdStyle = MarkdownStyleSnapshot();
     bool mdStyleChanged = !str::Eq(before.markdownStyle, nowMdStyle);
     str::Free(before.markdownStyle);
     str::Free(nowMdStyle);
@@ -10961,9 +10958,7 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
             } else if (str::EqI(cur, StrL("sepia"))) {
                 nextTheme = "auto";
             }
-            str::ReplaceWithCopy(&gSettings->markdownUI.theme, Str(nextTheme));
-            ScheduleSaveSettings();
-            win->AsMarkdown()->ReloadContent(false);
+            SetMarkdownReaderTheme(Str(nextTheme));
             ShowTemporaryNotification(win, fmt("Markdown theme: %s", Str(nextTheme)), kNotif5SecsTimeOut);
             break;
         }
@@ -10977,8 +10972,8 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
             gSettings->markdownUI.maxWidth = nextW;
             ScheduleSaveSettings();
             win->AsMarkdown()->ReloadContent(false);
-            TempStr msg = nextW == 0 ? str::DupTemp(StrL("Markdown width: Full")) : fmt("Markdown width: %d px", nextW);
-            ShowTemporaryNotification(win, msg, kNotif5SecsTimeOut);
+            TempStr widthMessage = nextW == 0 ? str::DupTemp(StrL("Markdown width: Full")) : fmt("Markdown width: %d px", nextW);
+            ShowTemporaryNotification(win, widthMessage, kNotif5SecsTimeOut);
             break;
         }
 

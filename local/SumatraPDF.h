@@ -327,6 +327,7 @@ struct SettingsApplyState {
     // owned copy of ThumbnailsType; freed the same way
     Str thumbnailsType;
 };
+Str MarkdownStyleSnapshot();
 SettingsApplyState GetSettingsApplyState();
 void ApplyChangedSettingsAndRelayout(const SettingsApplyState& before);
 

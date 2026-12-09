@@ -20,6 +20,8 @@
 
 #include "base/JsonParser.h"
 #include "SumatraPDF.h"
+#include "WindowTab.h"
+#include "MainWindow.h"
 #include "EmbeddedResources.h"
 #include "MarkdownToc.h"
 #include "FileThumbnails.h"
@@ -511,28 +513,62 @@ struct MarkdownPrefTask {
     }
 };
 
+static void ApplyReaderTheme(MarkdownModel* model) {
+    BrowserViewEval(model->docView, fmt("window.__sumatraSetMarkdownTheme?.('%s')", MarkdownReaderTheme()));
+}
+
+void SetMarkdownReaderTheme(Str theme) {
+    if (!gSettings || str::Eq(theme, MarkdownReaderTheme())) {
+        return;
+    }
+    if (!str::Eq(theme, StrL("auto")) && !str::Eq(theme, StrL("light")) &&
+        !str::Eq(theme, StrL("dark")) && !str::Eq(theme, StrL("sepia"))) {
+        return;
+    }
+    str::ReplaceWithCopy(&gSettings->markdownUI.theme, theme);
+    ScheduleSaveSettings();
+    for (MainWindow* win : gWindows) {
+        for (WindowTab* tab : win->Tabs()) {
+            MarkdownModel* mm = tab->AsMarkdown();
+            if (mm && !mm->isHtml && mm->docView) {
+                ApplyReaderTheme(mm);
+            }
+        }
+    }
+}
+
 static void MarkdownApplyPrefTask(MarkdownPrefTask* task) {
     AutoDelete<MarkdownPrefTask> del(task);
     if (!gSettings) {
         return;
     }
-    bool changed = false;
     if (str::Eq(task->key, StrL("theme"))) {
-        str::ReplaceWithCopy(&gSettings->markdownUI.theme, task->val);
-        changed = true;
-    } else if (str::Eq(task->key, StrL("maxWidth"))) {
-        int w = 840;
-        if (str::Parse(task->val, "%d", &w) && w >= 0) {
-            gSettings->markdownUI.maxWidth = w;
-            changed = true;
-        }
-    } else if (str::Eq(task->key, StrL("preserveLineBreaks"))) {
-        gSettings->markdownUI.preserveLineBreaks = str::Eq(task->val, StrL("1")) || str::EqI(task->val, StrL("true"));
-        changed = true;
+        SetMarkdownReaderTheme(task->val);
+        return;
     }
-    if (changed) {
+    if (str::Eq(task->key, StrL("maxWidth"))) {
+        int width = 0;
+        if (str::Parse(task->val, "%d", &width) && width >= 0 && width != gSettings->markdownUI.maxWidth) {
+            gSettings->markdownUI.maxWidth = width;
+            ScheduleSaveSettings();
+        }
+        return;
+    }
+    if (str::Eq(task->key, StrL("preserveLineBreaks"))) {
+        bool preserve = str::Eq(task->val, StrL("1")) || str::EqI(task->val, StrL("true"));
+        if (gSettings->markdownUI.preserveLineBreaks == preserve) {
+            return;
+        }
+        gSettings->markdownUI.preserveLineBreaks = preserve;
         ScheduleSaveSettings();
-        ApplyChangedSettingsAndRelayout(GetSettingsApplyState());
+        for (MainWindow* win : gWindows) {
+            for (WindowTab* tab : win->Tabs()) {
+                MarkdownModel* mm = tab->AsMarkdown();
+                if (mm && !mm->isHtml) {
+                    mm->ReloadContent(false);
+                }
+            }
+        }
     }
 }
 
@@ -728,6 +764,9 @@ void MarkdownModel::OnDocumentComplete(Str url) {
         restoreHtmlScrollPos = true;
     }
     FinishDocumentLoad(pageNo);
+    if (!isHtml && docView) {
+        ApplyReaderTheme(this);
+    }
 }
 
 static bool IsPageScriptUrl(Str url, Str name) {
@@ -796,158 +835,126 @@ struct MdDirItem {
     Str name;
     Str path;
     Str ext;
-    i64 size = 0;
     bool isDir = false;
     bool isMd = false;
     bool isCurrent = false;
 };
 
-static TempStr QueryParamValueTemp(Str url, Str paramName) {
-    Str q = str::SliceFromChar(url, '?');
-    if (len(q) < 2) {
+static TempStr WorkspaceParentDirTemp(Str dir) {
+    // At a UNC share root, going up would enumerate the server as a file directory.
+    Str rootCheck = dir;
+    if (str::TrimPrefix(rootCheck, StrL("\\\\?\\UNC\\"))) {
+        rootCheck = str::JoinTemp(StrL("\\\\"), rootCheck);
+    } else {
+        str::TrimPrefix(rootCheck, StrL("\\\\?\\"));
+    }
+    if (PathIsRootW(CWStrTemp(rootCheck))) {
         return {};
     }
-    Str rest(q.s + 1, q.len - 1);
-    Str frag = str::SliceFromChar(rest, '#');
-    if (frag) {
-        rest = Str(rest.s, (int)(frag.s - rest.s));
+    TempStr parent = path::GetDirTemp(dir);
+    if (str::StartsWith(parent, StrL("\\\\?\\")) && len(parent) == 6 && str::EndsWith(parent, StrL(":"))) {
+        return str::JoinTemp(parent, StrL("\\"));
     }
-    while (len(rest) > 0) {
-        Str pair;
-        if (!str::CutChar(rest, '&', &pair, &rest)) {
-            pair = rest;
-            rest = {};
-        }
-        Str k, v;
-        if (str::CutChar(pair, '=', &k, &v) && str::Eq(k, paramName)) {
-            return url::DecodeTemp(v);
-        }
-    }
-    return {};
+    return parent;
 }
 
 static Str BuildWorkspaceApiJson(Str url, Str fileName, Str baseDir, Str* apiBufOut) {
-    Str pathOnly = url;
-    str::TrimPrefix(pathOnly, Str(kMdVirtualHost));
-    Str q = str::SliceFromChar(pathOnly, '?');
-    if (q) {
-        pathOnly = Str(pathOnly.s, (int)(q.s - pathOnly.s));
+    constexpr Str listPrefix = StrL("https://sumatrapdf.markdown/_md_api/list/");
+    constexpr Str listSuffix = StrL(".json");
+    if (!str::TrimPrefix(url, listPrefix) || !str::EndsWith(url, listSuffix)) {
+        return {};
+    }
+    // WebView strips the query string before calling the resource provider.
+    // Keep the encoded directory in the resource path and decode it exactly once.
+    url.len -= listSuffix.len;
+    TempStr reqDir = url::DecodeTemp(url);
+    TempStr curFile = len(fileName) > 0 ? path::NormalizeTemp(fileName) : Str{};
+    TempStr curDir = curFile ? path::GetDirTemp(curFile) : path::NormalizeTemp(baseDir);
+    TempStr targetDir = curDir;
+    if (reqDir) {
+        reqDir = str::ReplaceTemp(reqDir, StrL("/"), StrL(kPathSep));
+        if (!path::IsAbsolute(reqDir)) {
+            return {};
+        }
+        targetDir = path::NormalizeTemp(reqDir);
+    }
+    while (len(targetDir) > 3 && str::EndsWith(targetDir, StrL("\\")) && targetDir.s[targetDir.len - 2] != ':') {
+        targetDir.len--;
+    }
+    if (len(targetDir) == 0 || !dir::Exists(targetDir)) {
+        return {};
     }
 
-    TempStr curFile = len(fileName) > 0 ? path::NormalizeTemp(fileName) : Str{};
-    TempStr curDir = len(curFile) > 0 ? path::GetDirTemp(curFile) : path::NormalizeTemp(baseDir);
+    DirIter di{targetDir};
+    di.includeDirs = true;
+    di.includeFiles = true;
+    di.recurse = false;
+    TempStr currentName = str::EqI(curDir, targetDir) ? path::GetBaseNameTemp(curFile) : Str{};
+    Vec<MdDirItem> items;
+    for (DirIterEntry* de : di) {
+        if (!de || len(de->name) == 0) {
+            continue;
+        }
+        if (str::EqI(de->name, StrL("desktop.ini")) || str::EqI(de->name, StrL("thumbs.db"))) {
+            continue;
+        }
+        MdDirItem item;
+        item.name = str::Dup(de->name);
+        item.path = str::Dup(de->filePath);
+        item.isDir = de->isDir;
+        if (!de->isDir) {
+            Str ext = path::GetExtTemp(de->name);
+            str::TrimPrefix(ext, StrL("."));
+            item.ext = str::Dup(ext);
+            item.isMd = str::EqI(ext, StrL("md")) || str::EqI(ext, StrL("markdown"));
+            item.isCurrent = str::EqI(de->name, currentName);
+        }
+        VecAppend(items, item);
+    }
 
     str::Builder out;
-    if (str::EqI(pathOnly, StrL("_md_api/info.json"))) {
-        Str theme = gSettings ? gSettings->markdownUI.theme : StrL("auto");
-        int maxWidth = gSettings ? gSettings->markdownUI.maxWidth : 840;
-        bool lb = gSettings && gSettings->markdownUI.preserveLineBreaks;
-        out.Append(StrL("{\"file\":"));
-        AppendJsonEscaped(out, curFile);
-        out.Append(StrL(",\"dir\":"));
-        AppendJsonEscaped(out, curDir);
-        out.Append(StrL(",\"name\":"));
-        AppendJsonEscaped(out, path::GetBaseNameTemp(curFile));
-        out.Append(StrL(",\"theme\":"));
-        AppendJsonEscaped(out, theme);
-        out.Append(fmt(",\"maxWidth\":%d,\"preserveLineBreaks\":%s}", maxWidth, lb ? StrL("true") : StrL("false")));
-        str::Free(*apiBufOut);
-        *apiBufOut = out.TakeStr();
-        return *apiBufOut;
+    std::sort(items.begin(), items.end(), [](const MdDirItem& a, const MdDirItem& b) {
+        if (a.isDir != b.isDir) {
+            return a.isDir;
+        }
+        return str::CmpNatural(a.name, b.name) < 0;
+    });
+
+    out.Append(StrL("{\"file\":"));
+    AppendJsonEscaped(out, curFile);
+    out.Append(StrL(",\"fileDir\":"));
+    AppendJsonEscaped(out, curDir);
+    out.Append(StrL(",\"dir\":"));
+    AppendJsonEscaped(out, targetDir);
+    out.Append(StrL(",\"parent\":"));
+    AppendJsonEscaped(out, WorkspaceParentDirTemp(targetDir));
+    out.Append(StrL(",\"entries\":["));
+    for (int i = 0; i < len(items); i++) {
+        const MdDirItem& it = items[i];
+        if (i > 0) out.AppendChar(',');
+        out.Append(StrL("{\"name\":"));
+        AppendJsonEscaped(out, it.name);
+        out.Append(StrL(",\"path\":"));
+        AppendJsonEscaped(out, it.path);
+        out.Append(StrL(",\"ext\":"));
+        AppendJsonEscaped(out, it.ext);
+        out.Append(fmt(",\"isDir\":%s,\"isMd\":%s,\"isCurrent\":%s}", it.isDir ? StrL("true") : StrL("false"),
+                       it.isMd ? StrL("true") : StrL("false"), it.isCurrent ? StrL("true") : StrL("false")));
+        str::Free(it.name);
+        str::Free(it.path);
+        str::Free(it.ext);
     }
-
-    if (str::EqI(pathOnly, StrL("_md_api/list.json"))) {
-        TempStr reqDir = QueryParamValueTemp(url, StrL("dir"));
-        TempStr targetDir = len(reqDir) > 0 ? path::NormalizeTemp(str::ReplaceTemp(reqDir, StrL("/"), StrL(kPathSep)))
-                                            : str::DupTemp(curDir);
-        if (len(targetDir) == 0 || !dir::Exists(targetDir)) {
-            targetDir = str::DupTemp(curDir);
-        }
-        TempStr parentDir = path::GetDirTemp(targetDir);
-        if (len(parentDir) == 0 || path::IsSame(parentDir, targetDir)) {
-            parentDir = {};
-        }
-
-        Vec<MdDirItem> items;
-        if (len(targetDir) > 0 && dir::Exists(targetDir)) {
-            DirIter di{targetDir};
-            di.includeDirs = true;
-            di.includeFiles = true;
-            di.recurse = false;
-            constexpr int kMaxDirEntries = 600;
-            for (DirIterEntry* de : di) {
-                if (!de || len(de->name) == 0) {
-                    continue;
-                }
-                if (str::EqI(de->name, StrL("desktop.ini")) || str::EqI(de->name, StrL("thumbs.db"))) {
-                    continue;
-                }
-                MdDirItem item;
-                item.name = str::Dup(de->name);
-                item.path = str::Dup(de->filePath);
-                item.isDir = de->isDir;
-                item.size = de->size;
-                if (!de->isDir) {
-                    TempStr ext = path::GetExtTemp(de->name);
-                    if (len(ext) > 0 && ext.s[0] == '.') {
-                        ext = Str(ext.s + 1, ext.len - 1);
-                    }
-                    item.ext = str::Dup(ext);
-                    item.isMd = str::EqI(ext, StrL("md")) || str::EqI(ext, StrL("markdown"));
-                    item.isCurrent = len(curFile) > 0 && path::IsSame(de->filePath, curFile);
-                }
-                VecAppend(items, item);
-                if (len(items) >= kMaxDirEntries) {
-                    break;
-                }
-            }
-        }
-        std::sort(items.begin(), items.end(), [](const MdDirItem& a, const MdDirItem& b) {
-            if (a.isDir != b.isDir) {
-                return a.isDir;
-            }
-            return str::CmpNatural(a.name, b.name) < 0;
-        });
-
-        out.Append(StrL("{\"file\":"));
-        AppendJsonEscaped(out, curFile);
-        out.Append(StrL(",\"fileDir\":"));
-        AppendJsonEscaped(out, curDir);
-        out.Append(StrL(",\"dir\":"));
-        AppendJsonEscaped(out, targetDir);
-        out.Append(StrL(",\"parent\":"));
-        AppendJsonEscaped(out, parentDir);
-        out.Append(StrL(",\"entries\":["));
-        for (int i = 0; i < len(items); i++) {
-            const MdDirItem& it = items[i];
-            if (i > 0) out.AppendChar(',');
-            out.Append(StrL("{\"name\":"));
-            AppendJsonEscaped(out, it.name);
-            out.Append(StrL(",\"path\":"));
-            AppendJsonEscaped(out, it.path);
-            out.Append(StrL(",\"ext\":"));
-            AppendJsonEscaped(out, it.ext);
-            out.Append(fmt(",\"size\":%lld,\"isDir\":%s,\"isMd\":%s,\"isCurrent\":%s}",
-                           (long long)it.size, it.isDir ? StrL("true") : StrL("false"),
-                           it.isMd ? StrL("true") : StrL("false"), it.isCurrent ? StrL("true") : StrL("false")));
-            str::Free(it.name);
-            str::Free(it.path);
-            str::Free(it.ext);
-        }
-        out.Append(StrL("]}"));
-        str::Free(*apiBufOut);
-        *apiBufOut = out.TakeStr();
-        return *apiBufOut;
-    }
-
-    return {};
+    out.Append(StrL("]}"));
+    str::Free(*apiBufOut);
+    *apiBufOut = out.TakeStr();
+    return *apiBufOut;
 }
 
 Str MarkdownModel::GetDataForUrl(Str url) {
     ScopedMutex scope(&docAccess);
     TempStr plainUrl = NormalizeMarkdownUrlTemp(url);
     if (str::StartsWithI(plainUrl, StrL("https://sumatrapdf.markdown/_md_api/"))) {
-        return BuildWorkspaceApiJson(url, fileName, baseDir, &lastApiPayload);
+        return isHtml ? Str{} : BuildWorkspaceApiJson(plainUrl, fileName, baseDir, &lastApiPayload);
     }
     Str cached = GetCachedData(plainUrl);
     if (cached) {

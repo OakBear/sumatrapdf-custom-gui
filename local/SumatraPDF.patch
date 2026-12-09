@@ -1,5 +1,5 @@
---- /tmp/sumatra-work-20261209/sumatrapdf/src/SumatraPDF.cpp	2026-11-06 21:32:22.000000000 +0800
-+++ /cluster/home/it_stu107/for_antigravity/sumatrapdf-markdown-20261209/repo/local/SumatraPDF.cpp	2026-12-09 11:33:21.000000000 +0800
+--- a/src/SumatraPDF.cpp
++++ b/src/SumatraPDF.cpp
 @@ -64,6 +64,9 @@
  #include "FileHistory.h"
  #include "PdfSync.h"
@@ -42,14 +42,14 @@
      int idx = IndexOfLoadingFile(file);
      if (idx >= 0) {
          gFilesLoading.RemoveAt(idx);
-@@ -967,9 +981,20 @@
+@@ -967,8 +981,19 @@
      }
      void FindAllResultReceived(Str payload) override { BrowserFindAllResultReceived(win, payload); }
      void TocChanged(DocController* ctrl) override;
 +    void MarkdownStateChanged(DocController* ctrl) override;
      void PagesRenumbered(DisplayModel* dm) override;
  };
- 
++
 +void ControllerCallbackHandler::MarkdownStateChanged(DocController* ctrl) {
 +    WindowTab* tab = FindTabByController(ctrl);
 +    if (!tab || !IsCurrentTab(tab->win, tab)) {
@@ -59,10 +59,9 @@
 +    PageInfoBarUpdate(win);
 +    UpdateTocSelection(win, ctrl->CurrentPageNo());
 +}
-+
+ 
  void ControllerCallbackHandler::TocChanged(DocController* ctrl) {
      WindowTab* tab = FindTabByController(ctrl);
-     if (!tab) {
 @@ -984,7 +1009,7 @@
          ReloadTocTree(tab);
          return;
@@ -115,7 +114,7 @@
      logf("ReloadDocument: %s, auto refresh: %d\n", path, (int)autoRefresh);
      auto timeStart = TimeGet();
  
-@@ -3381,11 +3419,52 @@
+@@ -3381,10 +3419,51 @@
      ctrl = nullptr;
  }
  
@@ -162,16 +161,17 @@
      MainWindow* win = args->win;
      Str fullPath = args->FilePath();
      WindowTab* targetTab = args->targetTab;
- 
-+    tracelog::Event("open: begin %s", fullPath.s ? fullPath.s : "");
 +
++    tracelog::Event("open: begin %s", fullPath.s ? fullPath.s : "");
+ 
      // it loaded, so it's no longer one of the files next/prev skips
      MarkFileOpenedOk(fullPath);
- 
-@@ -3460,6 +3539,19 @@
+@@ -3458,6 +3537,19 @@
+             return nullptr;
+         }
          ReplaceDocumentInCurrentTab(args, args->ctrl, nullptr);
-     }
- 
++    }
++
 +    // Local: remember the Briss per-page crops saved for this document. They are
 +    // applied a moment later, from ApplySavedPageCropsAfterFirstLayout(): forcing
 +    // the relayout that applying them causes from here, while the tab is still
@@ -183,11 +183,9 @@
 +            dm->savedPageCrops = *fs->pageCrops;
 +            dm->pageCropsOn = false;
 +        }
-+    }
-+
-     if (!IsMainWindowValidAndNotClosing(win)) {
-         return nullptr;
      }
+ 
+     if (!IsMainWindowValidAndNotClosing(win)) {
 @@ -3496,6 +3588,11 @@
          // asynchronously, so RestoreTabOnStartup can't do it after the load)
          SetTabState(currTab, args->tabState);
@@ -249,14 +247,11 @@
  static void ToggleTrimEmptyMargins(MainWindow* win) {
      DisplayModel* dm = win->AsFixed();
      if (!dm) {
-@@ -9657,13 +9782,28 @@
+@@ -9657,11 +9782,23 @@
              }
          }
      }
-+    Str nowMdStyle = fmt("%d|%d|%.2f|%s|%s|%d|%d", p->markdownUI.maxWidth, p->markdownUI.fontSize,
-+                         p->markdownUI.lineHeight, p->markdownUI.fontName ? p->markdownUI.fontName : StrL(""),
-+                         p->markdownUI.theme ? p->markdownUI.theme : StrL(""), (int)p->markdownUI.showFrontMatter,
-+                         (int)p->markdownUI.enableMath);
++    Str nowMdStyle = MarkdownStyleSnapshot();
 +    bool mdStyleChanged = !str::Eq(before.markdownStyle, nowMdStyle);
 +    str::Free(before.markdownStyle);
 +    str::Free(nowMdStyle);
@@ -266,20 +261,18 @@
          for (MainWindow* w : gWindows) {
              if (IsMarkdownTab(w->CurrentTab())) {
                  ReloadDocument(w, false);
-             }
-         }
++            }
++        }
 +    } else if (before.markdownPreserveLineBreaks != p->markdownUI.preserveLineBreaks || mdStyleChanged) {
 +        for (MainWindow* w : gWindows) {
 +            for (WindowTab* tab : w->Tabs()) {
 +                if (MarkdownModel* mm = tab->AsMarkdown()) {
 +                    mm->ReloadContent(false);
 +                }
-+            }
-+        }
+             }
+         }
      }
- 
-     bool menubarChanged =
-@@ -10561,6 +10701,19 @@
+@@ -10561,6 +10698,19 @@
  static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
      int cmdId = LOWORD(wp);
      int invokedCmdId = cmdId;
@@ -299,10 +292,11 @@
      bool isAnnotationPlacementCommit = HIWORD(wp) == kAnnotationPlacementCommandCode;
  
      if (cmdId >= 0xF000) {
-@@ -10780,6 +10933,77 @@
+@@ -10779,6 +10929,75 @@
+         case CmdShowGeneratedHTML:
              ShowGeneratedMarkdownHtml(win);
              break;
- 
++
 +        case CmdMarkdownToggleFolderMode: {
 +            if (!win->AsMarkdown() || win->AsMarkdown()->isHtml) {
 +                break;
@@ -331,9 +325,7 @@
 +            } else if (str::EqI(cur, StrL("sepia"))) {
 +                nextTheme = "auto";
 +            }
-+            str::ReplaceWithCopy(&gSettings->markdownUI.theme, Str(nextTheme));
-+            ScheduleSaveSettings();
-+            win->AsMarkdown()->ReloadContent(false);
++            SetMarkdownReaderTheme(Str(nextTheme));
 +            ShowTemporaryNotification(win, fmt("Markdown theme: %s", Str(nextTheme)), kNotif5SecsTimeOut);
 +            break;
 +        }
@@ -347,8 +339,8 @@
 +            gSettings->markdownUI.maxWidth = nextW;
 +            ScheduleSaveSettings();
 +            win->AsMarkdown()->ReloadContent(false);
-+            TempStr msg = nextW == 0 ? str::DupTemp(StrL("Markdown width: Full")) : fmt("Markdown width: %d px", nextW);
-+            ShowTemporaryNotification(win, msg, kNotif5SecsTimeOut);
++            TempStr widthMessage = nextW == 0 ? str::DupTemp(StrL("Markdown width: Full")) : fmt("Markdown width: %d px", nextW);
++            ShowTemporaryNotification(win, widthMessage, kNotif5SecsTimeOut);
 +            break;
 +        }
 +
@@ -373,14 +365,15 @@
 +            }
 +            break;
 +        }
-+
+ 
          case CmdOpenPrevFileInFolder:
          case CmdOpenNextFileInFolder:
-             if (!win->IsCurrentTabAbout()) {
-@@ -11145,6 +11369,16 @@
-             ShowWholePages(win);
-             break;
+@@ -11143,6 +11362,16 @@
  
+         case CmdShowWholePages:
+             ShowWholePages(win);
++            break;
++
 +        case CmdTogglePageCrops:
 +            // local addition: Briss crop on / original pages, without re-analysis
 +            TogglePageCrops(win);
@@ -389,12 +382,10 @@
 +        case cropdlg::kCmdId:
 +            // local addition: the interactive crop adjustment window
 +            ShowCropAdjustDialog(win);
-+            break;
-+
-         case CmdToggleReadColumns:
-             ToggleReadColumns(win);
              break;
-@@ -14290,6 +14524,14 @@
+ 
+         case CmdToggleReadColumns:
+@@ -14290,6 +14519,14 @@
              if (!win) {
                  break;
              }
@@ -409,7 +400,7 @@
              // the canvas never has focus, so the wheel arrives here. Home is not
              // a loaded document, but the list still scrolls (#6462)
              if (win->IsCurrentTabAbout()) {
-@@ -15025,6 +15267,9 @@
+@@ -15025,6 +15262,9 @@
             key == VK_PRIOR || key == VK_NEXT;
  }
  
@@ -419,7 +410,7 @@
  static bool MaybeTranslateAccelerator(MSG& msg) {
      // TODO: why mouse events?
      bool doAccels = ((msg.message >= WM_KEYFIRST && msg.message <= WM_KEYLAST) ||
-@@ -15184,6 +15429,9 @@
+@@ -15184,6 +15424,9 @@
      if (TranslateAcceleratorW(hwndAccel, accels, &msg)) {
          return true;
      }
@@ -429,7 +420,7 @@
      if (isChordKey) {
          gIgnoreRepeatKey = 0;
      }
-@@ -15227,10 +15475,74 @@
+@@ -15227,10 +15470,74 @@
      ResetTempArena();
  }
  
@@ -504,24 +495,26 @@
          if (PreTranslateMessage(msg)) {
              continue;
          }
-@@ -15243,9 +15555,16 @@
+@@ -15243,9 +15550,16 @@
          }
          TranslateMessage(&msg);
          DispatchMessage(&msg);
 +        tracelog::Heartbeat();
          ResetTempArenaWithLogging();
+-    }
+-
 +        TraceCurrentDocuments();
 +        // only when nothing else is waiting, so interaction always wins
 +        if (!PeekMessage(&msg, nullptr, 0, 0, PM_NOREMOVE)) {
 +            RunDeferredWork();
 +        }
-     }
- 
++    }
++
 +    tracelog::Shutdown();
      return (int)msg.wParam;
  }
  
-@@ -17294,6 +17613,9 @@
+@@ -17294,6 +17608,9 @@
      }
  
      if (restoreSession) {
@@ -531,7 +524,7 @@
          // each window goes back to the virtual desktop it was on (#6271)
          ISumatraVirtualDesktopManager* vdm = CreateVirtualDesktopManager();
          MainWindow* winOnCurrentDesktop = nullptr;
-@@ -17374,6 +17696,7 @@
+@@ -17374,6 +17691,7 @@
              MoveWindowToVirtualDesktop(vdm, hwndFrame, desktopId);
              bool onCurrentDesktop = IsWindowOnCurrentDesktop(vdm, hwndFrame);
              if (!IsMainWindowValid(win) || sessionGen != gInitialSessionDataGen) {
@@ -539,7 +532,7 @@
                  logf("WinMain: window closed or session re-saved while restoring, stopping\n");
                  if (!IsMainWindowValid(win)) {
                      win = nullptr;
-@@ -17396,6 +17719,12 @@
+@@ -17396,6 +17714,12 @@
          if (vdm) {
              vdm->Release();
          }
@@ -552,7 +545,7 @@
          // the last window shown took the foreground; if it went to another
          // desktop, a window that stayed gets it and the cmd-line files instead
          if (winOnCurrentDesktop && winOnCurrentDesktop != win && IsMainWindowValid(winOnCurrentDesktop)) {
-@@ -17471,6 +17800,12 @@
+@@ -17471,6 +17795,12 @@
      }
  
      gIsStartup = false;
@@ -565,7 +558,7 @@
  
      if (len(flags.fileNames) > 0 && !win) {
          // failed to create any window, even though there
-@@ -17568,7 +17903,15 @@
+@@ -17568,7 +17898,15 @@
          StartUiHangDetector();
      }
  

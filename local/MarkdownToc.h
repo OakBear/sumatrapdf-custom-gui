@@ -18,6 +18,7 @@ void CollectMarkdownFiles(Str baseDir, Str openedFile, bool htmlMode, StrVec& fi
 
 void ParseMarkdownTocsParallel(StrVec& files, bool htmlMode, Vec<MarkdownFileToc>& tocsOut);
 
+Str MarkdownReaderTheme();
 Str MarkdownToHtmlPage(Str markdown);
 TempStr MarkdownExtractTitleTemp(Str markdown);
 Str MermaidRunJs();

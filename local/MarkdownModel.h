@@ -8,6 +8,8 @@ struct MainWindow;
 struct MarkdownLaunchTask;
 struct MarkdownTocBuildTask;
 
+void SetMarkdownReaderTheme(Str theme);
+
 struct MarkdownModel : BrowserDocController {
     explicit MarkdownModel(DocControllerCallback* cb);
     ~MarkdownModel() override;

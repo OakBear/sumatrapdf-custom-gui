@@ -3436,6 +3436,12 @@ int SidebarExtraDx(MainWindow* win) {
     return dx + kSplitterDx;
 }
 
+Str MarkdownStyleSnapshot() {
+    const auto& md = gSettings->markdownUI;
+    return str::Format(nullptr, "%d|%d|%.2f|%s|%s|%d|%d", md.maxWidth, md.fontSize, md.lineHeight,
+                       md.fontName, md.theme, (int)md.showFrontMatter, (int)md.enableMath);
+}
+
 SettingsApplyState GetSettingsApplyState() {
     Settings* p = gSettings;
     SettingsApplyState s;
@@ -3447,10 +3453,7 @@ SettingsApplyState GetSettingsApplyState() {
     s.markdownUseFixedPageUI = p->markdownUI.useFixedPageUI;
     s.markdownPreserveLineBreaks = p->markdownUI.preserveLineBreaks;
     s.markdownFolderBookMode = p->markdownUI.folderBookMode;
-    s.markdownStyle = fmt("%d|%d|%.2f|%s|%s|%d|%d", p->markdownUI.maxWidth, p->markdownUI.fontSize,
-                          p->markdownUI.lineHeight, p->markdownUI.fontName ? p->markdownUI.fontName : StrL(""),
-                          p->markdownUI.theme ? p->markdownUI.theme : StrL(""), (int)p->markdownUI.showFrontMatter,
-                          (int)p->markdownUI.enableMath);
+    s.markdownStyle = MarkdownStyleSnapshot();
     s.explorerQuickLook = p->explorerQuickLook;
     s.ebookLayout = EbookLayoutSnapshot();
     s.aiChatStyle = AIChatStyleSnapshot();
