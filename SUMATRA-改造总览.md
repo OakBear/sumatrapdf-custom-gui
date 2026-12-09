@@ -231,14 +231,16 @@ Briss 的做法不是「量第一页，套到所有页」，而是**量全篇 �
 | 现状（上游） | `ext/mupdf/source/html/office.c` 把 docx/xlsx/pptx 线性化成流式 HTML：无图片、无表格、无版式，pptx 只出 1 页 |
 | 方案 | 自己解析 OPC（zip）包，用 MuPDF 的 PDF 写接口重建一页一页的 PDF，再把 PDF 交给现有引擎；tab、最近文档、书签、打印、放映全部沿用 PDF 路径 |
 | 实现 | 新增 `local/PptxToPdf.h`（头文件，被 `local/EngineMupdf.cpp` `#include`，不改 Premake 文件表）；`CreateEngineMupdfFromFile` 与 `CreateEngineMupdfFromData` 在 `kind == FileType::Pptx` 时先转 PDF 再按 PDF 打开，随后 `SetFilePath(原始 .pptx)`，使标题/历史/设置仍指向原文件 |
-| M0 覆盖 | 页面尺寸与页序（`p:sldSz`、`sldIdLst` + `presentation.xml.rels`）、纯色背景（slide → layout → master 继承）、`p:sp`/`p:pic`/`p:grpSp`/`p:cxnSp`、prstGeom 的 rect/roundRect/ellipse/line（其余按矩形）、纯色填充、两段渐变（首尾均值近似）、描边、文本框（字号/粗斜体/下划线/颜色/主题字体、段内多 run、对齐、项目符号、内边距、垂直锚点、normAutofit 缩放）、占位符坐标从 layout/master 继承、图片 `srcRect` 裁切、组合变换 |
-| 字体 | 系统字体优先（`fz_load_system_font`，fallback 链 Arial/Helvetica/DejaVu/Noto/YaHei），逐字符 CJK 回退；`SUMATRA_PPTX_FONT=<字体文件>` 可强制统一字体（无字体服务环境与测试用），按单键缓存避免重复解析大字体 |
-| 输出 | `pdf_page_write` + `pdf_add_page` 建页，`pdf_subset_fonts` 做子集化，序列化到内存后由宿主 `file::WriteFile` 落盘（MuPDF 自己的文件输出在本环境打不开部分 Windows 临时路径）|
-| 失败策略 | 逐图元隔离：单个形状/图片出错只跳过它；整体失败（读不出包、0 页）回退到上游的线性化文本渲染，不阻断打开 |
+| 版式 | 页面尺寸与页序（`p:sldSz`、`sldIdLst` + `presentation.xml.rels`）；背景 slide → layout → master 继承，支持 `p:bgPr` 纯色/渐变（取首尾均值）、`p:bgRef`（主题 `bgFillStyleLst` + 引用色的 lumMod/tint/shade 变换）、整页图片背景（`p:bgPr/a:blipFill`）；母版与版式的**非占位符装饰形状**画在幻灯片之下，`showMasterSp="0"` 可关闭 |
+| 形状 | `p:sp`/`p:pic`/`p:grpSp`/`p:cxnSp`/`p:graphicFrame`；prstGeom 的 rect/roundRect/ellipse/line（其余按矩形）；纯色填充、两段渐变（均值近似）、描边、alpha；**`p:style`**（`fillRef`/`lnRef`/`fontRef` → 主题 `fillStyleLst`/`lnStyleLst`，PowerPoint 自动形状几乎都靠它上色）；图片 `srcRect` 裁切；组合变换；占位符坐标从 layout/master 继承（`ctrTitle`≈`title`、`obj`≈`body`），找不到坐标时按类型给默认区域，**绝不静默丢文本** |
+| 文本 | 字号/粗斜体/下划线/颜色/主题字体（`+mn-lt` 等）、段内多 run、`a:br` 硬换行、对齐、项目符号、内边距、垂直锚点、`wrap="none"`、normAutofit 缩放；默认字号取母版 `txStyles` 的 titleStyle/bodyStyle/otherStyle |
+| 表格 | `a:tbl`：列宽（`tblGrid`，按框宽缩放）、行高、`gridSpan`/`hMerge`/`vMerge`、单元格填充（`tcPr`）、显式边框（`lnL/R/T/B`，无则浅色默认网格）、内边距与文字；图表/SmartArt 画一个浅色占位框标出位置 |
+| 字体 | 系统字体优先（`fz_load_system_font`，fallback 链 Arial/Helvetica/DejaVu/Segoe UI/YaHei…），逐字符 CJK 回退；**转换器自建的 `fz_context` 必须自己调用 `install_load_windows_font_funcs`**（SumatraPDF 的平台字体加载器是按 ctx 安装的），否则 `fz_load_system_font` 静默返回 NULL、文字全部消失——真机首版正是这个 bug；`SUMATRA_PPTX_FONT=<字体文件>` 可强制统一字体（测试用） |
+| 输出 | `pdf_page_write` + `pdf_add_page` 建页，`pdf_subset_fonts` 做子集化（页号 0 基），序列化到内存后由宿主 `file::WriteFile` 落盘（MuPDF 自己的文件输出在本环境打不开部分 Windows 临时路径）|
+| 失败策略 | 逐形状 `fz_try` 隔离：单个形状/图片/表格出错只跳过它；整体失败（读不出包、0 页）回退到上游的线性化文本渲染，不阻断打开 |
 | 归类 | `.pptx` 归入 PDF 栏：`local/Tabs.cpp` 的 `IsWindowTabPdf` 与 `local/CommandPalette.cpp` 的 `IsRecentTabPdf` 把 `.pptx` 也视作 PDF（转换后引擎本身就是 PDF），竖排标签列表与 Alt+Y 的 PDF 历史都包含演示文稿 |
-| 验证 | 自制 16:9 三页 `office-reader/deck.pptx`（主题色 + 母版/版式继承 + 项目符号 + 圆角矩形/椭圆 + PNG）：GUI 显示 3 页、页宽高比正确、CJK 与主题色正确、`Ctrl+A` 整篇高亮、`Ctrl+C` 文本入剪贴板；另用 `sample.pptx`（显式坐标）回归 |
-| 已知限制 | 图表/SmartArt/表格（`p:graphicFrame`）、动画与切换、阴影/发光、旋转翻转、图片重上色、`bgRef` 主题背景填充均未实现；渐变只取平均色；字体整份嵌入（TTC/CJK 字体会让输出偏大，真机系统字体通常只有几百 KB）；临时 PDF 落在 `%TEMP%`，未做磁盘缓存与清理；演示文稿视为只读，转换结果永不写回 `.pptx` |
-
+| 验证 | 自制 16:9 三页 `office-reader/deck.pptx`（主题色 + 母版/版式继承 + `ctrTitle` + `bgRef` 深色页 + 母版装饰 + `showMasterSp="0"` + `p:style` 形状/连接线 + 表格含合并单元格 + PNG `srcRect` + 图片背景 + 图表占位），**不设任何环境变量**：GUI 3 页、`Ctrl+A` 整篇高亮、`Ctrl+C` 文本入剪贴板；截图 `office-reader/shot-deck-{1,2,3}.png`、`shot-pptx-*.png` |
+| 已知限制 | 图表（`c:chart`）与 SmartArt 只占位不绘制；表格样式（`tblPr/tableStyleId`）不解析，仅显式 `tcPr` + 默认网格；渐变取均值；旋转/翻转、阴影/发光、动画与切换、图片重上色、形状图片填充（`p:sp` 的 `blipFill`）未实现；TTC/CJK 字体整份嵌入时输出偏大；临时 PDF 落在 `%TEMP%`，未做磁盘缓存与清理；演示文稿视为只读，转换结果永不写回 `.pptx` |
 ## 4. 会话恢复时序
 
 ```text
