@@ -30,6 +30,7 @@ struct TabInfo {
     // as wide as its label plus margins, with no room for a close button (Home)
     bool fitToLabel = false;
     bool isMarkdown = false;
+    bool isPdf = false;
     UINT_PTR userData = 0;
     Color tabColor = (Color)0xfeffffff; // kColorUnset; use default tab color
 
@@ -136,6 +137,7 @@ struct TabsCtrl : VirtCtrl {
     SelectionChangedHandler onSelectionChanged;
     MigrationHandler onTabMigration;
     DraggedHandler onTabDragged;
+    Func1<Vec<int>*> onTabListOrder;
     // must not change the tabs directly: that deletes the button being clicked
     Func0 onPlusClick;
 

@@ -1,10 +1,19 @@
 --- /tmp/sumatra-work-20261209/sumatrapdf/src/gui/win/TabsCtrl.h	2026-11-06 21:32:22.000000000 +0800
 +++ /cluster/home/it_stu107/for_antigravity/sumatrapdf-markdown-20261209/repo/local/TabsCtrl.h	2026-12-09 11:34:29.000000000 +0800
-@@ -29,6 +29,7 @@
+@@ -29,6 +29,8 @@
      bool isError = false;
      // as wide as its label plus margins, with no room for a close button (Home)
      bool fitToLabel = false;
 +    bool isMarkdown = false;
++    bool isPdf = false;
      UINT_PTR userData = 0;
      Color tabColor = (Color)0xfeffffff; // kColorUnset; use default tab color
+ 
+@@ -135,6 +137,7 @@
+     SelectionChangedHandler onSelectionChanged;
+     MigrationHandler onTabMigration;
+     DraggedHandler onTabDragged;
++    Func1<Vec<int>*> onTabListOrder;
+     // must not change the tabs directly: that deletes the button being clicked
+     Func0 onPlusClick;
  

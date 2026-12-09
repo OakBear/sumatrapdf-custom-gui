@@ -8,7 +8,7 @@
  #include "TableOfContents.h"
  #include "FileHistory.h"
  #include "Theme.h"
-@@ -50,6 +51,21 @@
+@@ -50,6 +51,29 @@
      tab->win->tabsCtrl->SetPageText(idx, TabPageSuffixTemp(tab));
  }
  
@@ -27,10 +27,18 @@
 +    return false;
 +}
 +
++static bool IsWindowTabPdf(WindowTab* tab) {
++    if (tab->ctrl) {
++        DisplayModel* dm = tab->AsFixed();
++        return dm && EngineMupdfIsPdf(dm->GetEngine());
++    }
++    return GuessFileTypeFromName(tab->filePath, true) == FileType::PDF;
++}
++
  static void UpdateTabTitle(WindowTab* tab) {
      if (!tab) {
          return;
-@@ -64,10 +80,18 @@
+@@ -64,10 +88,19 @@
      TempStr tooltip = MakeTabTooltipTemp(tab->filePath, dirty);
      // a "+" Home tab a document was opened in is sized like the other documents
      TabInfo* ti = win->tabsCtrl->GetTab(idx);
@@ -40,6 +48,7 @@
          ti->fitToLabel = tab->IsAboutTab();
 +        mdChanged = (ti->isMarkdown != isMd);
 +        ti->isMarkdown = isMd;
++        ti->isPdf = IsWindowTabPdf(tab);
      }
      win->tabsCtrl->SetTextAndTooltip(idx, title, tooltip);
 +    if (mdChanged) {
@@ -49,7 +58,7 @@
      UpdateTabPageText(tab);
  }
  
-@@ -145,6 +169,8 @@
+@@ -145,6 +178,8 @@
      // ask before removing: afterwards CurrentTab() follows the strip's new
      // selection unless currentTabTemp happens to be set
      bool closedCurrentTab = IsCurrentTab(win, tab);
@@ -58,7 +67,7 @@
      WindowTab* tab2 = win->tabsCtrl->RemoveTab<WindowTab*>(idx);
      ReportIf(tab != tab2);
      if (closedCurrentTab) {
-@@ -180,10 +206,29 @@
+@@ -180,10 +215,29 @@
      tab = win->CurrentTab();
      LoadModelIntoTab(tab);
  #else
@@ -91,11 +100,67 @@
      win->tabsCtrl->SetSelected(newIdx);
      tab = win->CurrentTab();
      // seen in crash report that tab was WindowTab::Type::None
-@@ -692,6 +737,7 @@
+@@ -509,6 +563,46 @@
+     MaybeMigrateTab(tab, releaseWnd, ev->releasePoint);
+ }
+ 
++static void CollectTabListOrder(MainWindow* win, Vec<int>* order) {
++    auto tabs = win->Tabs();
++    int selected = win->GetTabIdx(win->CurrentTab());
++    if (selected >= 0) {
++        VecAppend(*order, selected);
++    }
++    auto* history = win->tabSelectionHistory;
++    if (history) {
++        for (int i = len(*history) - 1; i >= 0; i--) {
++            int idx = win->GetTabIdx((*history)[i]);
++            if (idx >= 0 && idx != selected) {
++                VecAppend(*order, idx);
++            }
++        }
++    }
++
++    // Restored tabs that have not been viewed in this session use saved visit times.
++    struct RestoredTab {
++        int idx;
++        Str opened;
++    };
++    Vec<RestoredTab> restored;
++    for (int i = 0; i < len(tabs); i++) {
++        if (VecFind(*order, i) >= 0) {
++            continue;
++        }
++        FileState* state = tabs[i]->filePath ? FileHistoryFindByPath(tabs[i]->filePath) : nullptr;
++        VecAppend(restored, RestoredTab{i, state ? state->lastOpenedUtc : Str{}});
++    }
++    if (len(restored) > 1) {
++        std::sort(restored.begin(), restored.end(), [](const RestoredTab& a, const RestoredTab& b) {
++            int cmp = str::Cmp(a.opened, b.opened);
++            return cmp != 0 ? cmp > 0 : a.idx < b.idx;
++        });
++    }
++    for (const RestoredTab& tab : restored) {
++        VecAppend(*order, tab.idx);
++    }
++}
++
+ void CreateTabbar(MainWindow* win) {
+     if (win->frameDpi > 0) {
+         DpiSet(win->frameDpi, win->frameDpi);
+@@ -528,6 +622,7 @@
+     tabsCtrl->onSelectionChanged = MkFunc1(MainWindowTabSelectionChanged, win);
+     tabsCtrl->onContextMenu = MkFunc1(TabsContextMenu, tabsCtrl);
+     tabsCtrl->onTabMigration = MkFunc1(MainWindowTabMigration, win);
++    tabsCtrl->onTabListOrder = MkFunc1(CollectTabListOrder, win);
+     tabsCtrl->onPlusClick = MkFunc0<MainWindow>(OnTabsPlusClick, win);
+     tabsCtrl->Create(args);
+     win->tabsCtrl = tabsCtrl;
+@@ -692,6 +787,8 @@
      newTab->tooltip = str::Dup(MakeTabTooltipTemp(tab->filePath, false));
      newTab->userData = (UINT_PTR)tab;
      newTab->tabColor = tab->tabColor;
 +    newTab->isMarkdown = IsWindowTabMarkdown(tab);
++    newTab->isPdf = IsWindowTabPdf(tab);
      // a failed load can arrive in a tab created for it (ShowLoadErrorInTab)
      newTab->isError = tab->loadState == WindowTab::LoadState::Error;
  

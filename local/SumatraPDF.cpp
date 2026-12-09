@@ -3421,12 +3421,12 @@ static void DeleteOrphanedController(MainWindow* win, DocController*& ctrl) {
 
 extern bool gRestoringSessionSnapshot;
 
-// Record only an actually loaded PDF; do not create history for transient tabs.
-static void RememberPdfViewed(WindowTab* tab, bool duringStartup = false) {
+// Record actual views for the tab list, without creating history for transient tabs.
+static void RememberTabViewed(WindowTab* tab, bool duringStartup = false) {
     if (!tab || (!duringStartup && gIsStartup) || gPluginMode || tab->skipHistory ||
         !tab->win || tab->win->isQuickLook || !SettingsRememberOpenedFiles() ||
         IsOpenCachePath(tab->filePath) || path::IsEphemeralHostFile(tab->filePath) ||
-        !tab->AsFixed() || !EngineMupdfIsPdf(tab->AsFixed()->GetEngine())) {
+        !tab->IsDocLoaded()) {
         return;
     }
     FileState* ds = FileHistoryFindByPath(tab->filePath);
@@ -3624,7 +3624,7 @@ MainWindow* LoadDocumentFinish(LoadArgs* args) {
         // A selected lazy-restored tab is counted when its load completes;
         // startup background loads must not mark every restored tab viewed.
         if (!args->lazyLoad && (!args->noSavePrefs || (!gIsStartup && args->tabState))) {
-            RememberPdfViewed(currTab, !args->noSavePrefs);
+            RememberTabViewed(currTab, !args->noSavePrefs);
         }
         if (gSettings->showStartPage) {
             CreateThumbnailForFile(win, ds);
@@ -4500,7 +4500,7 @@ void LoadModelIntoTab(WindowTab* tab) {
 
     win->currentTabTemp = tab;
     win->ctrl = tab->ctrl;
-    RememberPdfViewed(tab);
+    RememberTabViewed(tab);
 
     if (tab->loadState == WindowTab::LoadState::LoadedPending) {
         LoadArgs* args = tab->pendingLoadArgs;
@@ -17798,7 +17798,7 @@ ContinueOpenWindow:
     // Only the selected tab of each restored window is initially visible.
     if (restoreSession) {
         for (MainWindow* restoredWin : gWindows) {
-            RememberPdfViewed(restoredWin->CurrentTab());
+            RememberTabViewed(restoredWin->CurrentTab());
         }
     }
 

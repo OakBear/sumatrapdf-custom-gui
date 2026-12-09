@@ -397,12 +397,315 @@ void TabsPlusBtn::OnClick(VirtMouseEvent*) {
 static bool TriggerSelectionChanging(TabsCtrl* tabs);
 static void TriggerSelectionChanged(TabsCtrl* tabs);
 
-struct TabMenuItemData {
-    int num = 0;
-    bool isSelected = false;
-    bool isMarkdown = false;
-    Str label;
+struct TabListPopup {
+    HWND hwnd = nullptr;
+    HWND lists[2] = {};
+    HBRUSH backgrounds[2] = {};
+    PlatformFont* font = nullptr;
+    StrVec labels;
+    Vec<int> columns[2];
+    int current = -1;
+    int picked = -1;
+    int rowHeight = 0;
+    int visibleRows = 0;
+    int wheelRemainder[2] = {};
+    bool light = true;
+    bool hasOtherDocs = false;
+
+    ~TabListPopup() {
+        for (HBRUSH brush : backgrounds) {
+            if (brush) {
+                DeleteObject(brush);
+            }
+        }
+    }
+
+    COLORREF Background(int col, bool hot = false) const {
+        if (col == 1) {
+            return light ? (hot ? RGB(182, 232, 195) : RGB(218, 245, 224))
+                         : (hot ? RGB(38, 92, 58) : RGB(26, 66, 42));
+        }
+        return light ? (hot ? RGB(224, 234, 248) : RGB(250, 251, 252))
+                     : (hot ? RGB(64, 70, 82) : RGB(40, 42, 46));
+    }
+
+    COLORREF TextColor(int col) const {
+        return col == 1 ? (light ? RGB(16, 72, 34) : RGB(216, 248, 224))
+                        : (light ? RGB(30, 34, 38) : RGB(232, 236, 240));
+    }
+
+    void DrawRow(const DRAWITEMSTRUCT& item) const;
+    void ScrollAt(WPARAM wp, LPARAM lp);
+    void Pick(HWND list, int row);
 };
+
+static constexpr int kTabListColumnId = 1;
+static constexpr int kTabListHeadingId = 3;
+static constexpr WCHAR kTabListPopupClass[] = L"SumatraTabListPopup";
+
+void TabListPopup::DrawRow(const DRAWITEMSTRUCT& item) const {
+    int col = item.CtlID == kTabListColumnId ? 0 : 1;
+    int idx = (int)item.itemData;
+    bool focused = item.hwndItem == GetFocus();
+    bool highlight = focused && (item.itemState & ODS_SELECTED) != 0;
+    RECT rc = item.rcItem;
+    COLORREF bg = Background(col, highlight);
+    HBRUSH brush = highlight ? CreateSolidBrush(bg) : backgrounds[col];
+    FillRect(item.hDC, &rc, brush);
+    if (highlight) {
+        DeleteObject(brush);
+    }
+    if (item.itemID == (UINT)-1 || idx < 0 || idx >= len(labels)) {
+        return;
+    }
+
+    DpiScope dpi(item.hwndItem);
+    bool selected = idx == current;
+    PlatformFont* drawFont = selected && font ? GetBoldPlatformFont(font) : nullptr;
+    if (!drawFont) {
+        drawFont = font;
+    }
+    HFONT hf = drawFont ? drawFont->GetHFont() : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    HGDIOBJ oldFont = SelectObject(item.hDC, hf);
+    int oldMode = SetBkMode(item.hDC, TRANSPARENT);
+    COLORREF oldColor = SetTextColor(item.hDC, TextColor(col));
+    int inset = DpiScale(23);
+    if (selected) {
+        RECT tick{rc.left, rc.top, rc.left + inset, rc.bottom};
+        DrawTextW(item.hDC, L"\x2713", 1, &tick, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+    rc.left += inset;
+    rc.right = std::max(rc.left, rc.right - DpiScale(7));
+    DrawTextW(item.hDC, CWStrTemp(labels[idx]), -1, &rc,
+              DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+    SetTextColor(item.hDC, oldColor);
+    SetBkMode(item.hDC, oldMode);
+    SelectObject(item.hDC, oldFont);
+}
+
+void TabListPopup::ScrollAt(WPARAM wp, LPARAM lp) {
+    POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+    RECT bounds{};
+    GetWindowRect(hwnd, &bounds);
+    if (!PtInRect(&bounds, pt)) {
+        return;
+    }
+    GetWindowRect(lists[1], &bounds);
+    int col = pt.x >= bounds.left ? 1 : 0;
+    HWND list = lists[col];
+    int count = (int)SendMessageW(list, LB_GETCOUNT, 0, 0);
+    if (count <= visibleRows) {
+        return;
+    }
+    wheelRemainder[col] += GET_WHEEL_DELTA_WPARAM(wp);
+    int steps = wheelRemainder[col] / WHEEL_DELTA;
+    wheelRemainder[col] %= WHEEL_DELTA;
+    if (steps == 0) {
+        return;
+    }
+    UINT lines = 3;
+    SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+    int perStep = lines == WHEEL_PAGESCROLL ? visibleRows : (int)std::min(lines, (UINT)visibleRows);
+    int top = (int)SendMessageW(list, LB_GETTOPINDEX, 0, 0);
+    SendMessageW(list, LB_SETTOPINDEX, limitValue(top - steps * perStep, 0, count - visibleRows), 0);
+}
+
+void TabListPopup::Pick(HWND list, int row) {
+    if (row < 0) {
+        return;
+    }
+    LRESULT idx = SendMessageW(list, LB_GETITEMDATA, row, 0);
+    if (idx != LB_ERR) {
+        picked = (int)idx;
+        DestroyWindow(hwnd);
+    }
+}
+
+static LRESULT CALLBACK TabListColumnProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR ref) {
+    auto* popup = (TabListPopup*)ref;
+    if (msg == WM_MOUSEWHEEL) {
+        popup->ScrollAt(wp, lp);
+        return 0;
+    }
+    if (msg == WM_LBUTTONUP) {
+        LRESULT hit = SendMessageW(hwnd, LB_ITEMFROMPOINT, 0, lp);
+        int row = LOWORD(hit);
+        POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        RECT rc{};
+        bool valid = !HIWORD(hit) && SendMessageW(hwnd, LB_GETITEMRECT, row, (LPARAM)&rc) != LB_ERR && PtInRect(&rc, pt);
+        LRESULT res = DefSubclassProc(hwnd, msg, wp, lp);
+        if (valid && popup->hwnd) {
+            popup->Pick(hwnd, row);
+        }
+        return res;
+    }
+    if (msg == WM_KEYDOWN) {
+        switch (wp) {
+            case VK_ESCAPE:
+                DestroyWindow(popup->hwnd);
+                return 0;
+            case VK_RETURN:
+                popup->Pick(hwnd, (int)SendMessageW(hwnd, LB_GETCURSEL, 0, 0));
+                return 0;
+            case VK_LEFT:
+            case VK_RIGHT:
+            case VK_TAB: {
+                int col = wp == VK_TAB ? (hwnd == popup->lists[0] ? 1 : 0) : (wp == VK_RIGHT ? 1 : 0);
+                HWND next = popup->lists[col];
+                if (next != hwnd && len(popup->columns[col]) > 0) {
+                    SetFocus(next);
+                    if (SendMessageW(next, LB_GETCURSEL, 0, 0) == LB_ERR) {
+                        SendMessageW(next, LB_SETCURSEL, SendMessageW(next, LB_GETTOPINDEX, 0, 0), 0);
+                    }
+                }
+                return 0;
+            }
+        }
+    }
+    return DefSubclassProc(hwnd, msg, wp, lp);
+}
+
+static LRESULT CALLBACK TabListPopupProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    auto* popup = (TabListPopup*)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    if (msg == WM_NCCREATE) {
+        popup = (TabListPopup*)((CREATESTRUCTW*)lp)->lpCreateParams;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)popup);
+        popup->hwnd = hwnd;
+    }
+    if (!popup) {
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    switch (msg) {
+        case WM_ACTIVATE:
+            if (LOWORD(wp) == WA_INACTIVE) {
+                DestroyWindow(hwnd);
+            }
+            break;
+        case WM_DESTROY:
+            popup->hwnd = nullptr;
+            return 0;
+        case WM_MOUSEWHEEL:
+            popup->ScrollAt(wp, lp);
+            return 0;
+        case WM_MEASUREITEM:
+            ((MEASUREITEMSTRUCT*)lp)->itemHeight = popup->rowHeight;
+            return TRUE;
+        case WM_DRAWITEM:
+            popup->DrawRow(*(DRAWITEMSTRUCT*)lp);
+            return TRUE;
+        case WM_CTLCOLORLISTBOX:
+        case WM_CTLCOLORSTATIC: {
+            int id = GetDlgCtrlID((HWND)lp);
+            int col = id == kTabListColumnId || id == kTabListHeadingId ? 0 : 1;
+            HDC dc = (HDC)wp;
+            SetTextColor(dc, popup->TextColor(col));
+            SetBkColor(dc, popup->Background(col));
+            return (LRESULT)popup->backgrounds[col];
+        }
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static int ShowTabListPopup(TabListPopup& popup, HWND owner, POINT below, int anchorTop) {
+    static const ATOM windowClass = [] {
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = TabListPopupProc;
+        wc.hInstance = GetInstance();
+        wc.hCursor = GetCachedCursor(IDC_ARROW);
+        wc.hbrBackground = GetSysColorBrush(COLOR_WINDOWFRAME);
+        wc.lpszClassName = kTabListPopupClass;
+        return RegisterClassW(&wc);
+    }();
+    if (!windowClass) {
+        return -1;
+    }
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(MonitorFromPoint(below, MONITOR_DEFAULTTONEAREST), &mi)) {
+        return -1;
+    }
+    DpiScope dpi(owner);
+    int gap = std::max(1, DpiScale(1));
+    int workWidth = mi.rcWork.right - mi.rcWork.left;
+    int columnWidth = std::min(DpiScale(360), (workWidth - gap - 2) / 2);
+    int headingHeight = DpiScale(26);
+    popup.rowHeight = std::max(DpiScale(28), popup.font ? PlatformFontLineHeight(popup.font) + DpiScale(10) : 0);
+    int belowSpace = mi.rcWork.bottom - below.y;
+    int aboveSpace = anchorTop - mi.rcWork.top;
+    int heightLimit = std::min(DpiScale(480), std::max(belowSpace, aboveSpace));
+    int rowLimit = std::max(1, (heightLimit - headingHeight - gap - 2) / popup.rowHeight);
+    popup.visibleRows = std::min(rowLimit, std::max(len(popup.columns[0]), len(popup.columns[1])));
+    int listHeight = popup.rowHeight * popup.visibleRows;
+    int width = 2 * columnWidth + gap + 2;
+    int height = headingHeight + gap + listHeight + 2;
+    int x = limitValue((int)below.x - width, (int)mi.rcWork.left, (int)mi.rcWork.right - width);
+    int y = belowSpace >= height || belowSpace >= aboveSpace ? (int)below.y : anchorTop - height;
+    y = limitValue(y, (int)mi.rcWork.top, (int)mi.rcWork.bottom - height);
+    for (int col = 0; col < 2; col++) {
+        popup.backgrounds[col] = CreateSolidBrush(popup.Background(col));
+    }
+    HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, kTabListPopupClass, L"Open tabs", WS_POPUP | WS_BORDER,
+                                x, y, width, height, owner, nullptr, GetInstance(), &popup);
+    if (!hwnd) {
+        return -1;
+    }
+
+    HFONT hf = popup.font ? popup.font->GetHFont() : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    HWND focusList = nullptr;
+    for (int col = 0; col < 2; col++) {
+        int left = col * (columnWidth + gap);
+        const WCHAR* label = col == 1 ? L"  Markdown" : (popup.hasOtherDocs ? L"  PDF / Other" : L"  PDF");
+        HWND header = CreateWindowExW(0, L"STATIC", label, WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE,
+                                      left, 0, columnWidth, headingHeight, hwnd, (HMENU)(INT_PTR)(kTabListHeadingId + col),
+                                      GetInstance(), nullptr);
+        if (header) {
+            SendMessageW(header, WM_SETFONT, (WPARAM)hf, FALSE);
+        }
+        DWORD style = WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT;
+        HWND list = CreateWindowExW(0, L"LISTBOX", nullptr, style, left, headingHeight + gap, columnWidth, listHeight,
+                                    hwnd, (HMENU)(INT_PTR)(kTabListColumnId + col), GetInstance(), nullptr);
+        if (!list || !SetWindowSubclass(list, TabListColumnProc, 1, (DWORD_PTR)&popup)) {
+            DestroyWindow(hwnd);
+            return -1;
+        }
+        popup.lists[col] = list;
+        SendMessageW(list, WM_SETFONT, (WPARAM)hf, FALSE);
+        for (int idx : popup.columns[col]) {
+            LRESULT row = SendMessageW(list, LB_ADDSTRING, 0, (LPARAM)CWStrTemp(popup.labels[idx]));
+            if (row < 0) {
+                continue;
+            }
+            SendMessageW(list, LB_SETITEMDATA, row, idx);
+            if (idx == popup.current) {
+                SendMessageW(list, LB_SETCURSEL, row, 0);
+                focusList = list;
+            }
+        }
+    }
+    if (!focusList) {
+        focusList = popup.lists[len(popup.columns[0]) > 0 ? 0 : 1];
+        SendMessageW(focusList, LB_SETCURSEL, 0, 0);
+    }
+    ShowWindow(hwnd, SW_SHOW);
+    if (popup.hwnd) {
+        SetFocus(focusList);
+    }
+    // Same modal lifetime as TrackPopupMenu, with ordinary list controls for wheel and keyboard input.
+    MSG msg{};
+    while (popup.hwnd) {
+        BOOL result = GetMessageW(&msg, nullptr, 0, 0);
+        if (result <= 0) {
+            DestroyWindow(hwnd);
+            if (result == 0) {
+                PostQuitMessage((int)msg.wParam);
+            }
+            break;
+        }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    return popup.picked;
+}
 
 static bool IsTabVisibleInBar(TabsCtrl* tabs, int idx) {
     if (!tabs || idx < 0 || idx >= tabs->TabCount()) {
@@ -442,39 +745,48 @@ struct TabsListBtn : VirtCtrl {
     void OnClick(VirtMouseEvent*) {
         TabsCtrl* tabs = tabsCtrl;
         HWND hwnd = tabs->hwnd;
-        HMENU menu = CreatePopupMenu();
-        if (!menu) return;
         Vec<TabInfo*> entries;
-        Vec<TabMenuItemData*> menuItems;
-        for (int i = 0; i < tabs->TabCount(); i++) {
+        TabListPopup popup;
+        popup.font = tabs->GetFont();
+        popup.light = IsLightColor(tabs->GetColor(kColTabBg));
+        popup.current = tabs->selectedIdx;
+        int count = tabs->TabCount();
+        for (int i = 0; i < count; i++) {
             TabInfo* tab = tabs->GetTab(i);
             VecAppend(entries, tab);
-            auto* item = new TabMenuItemData();
-            item->num = i + 1;
-            item->isSelected = (i == tabs->selectedIdx);
-            item->isMarkdown = tab->isMarkdown;
-            item->label = str::Dup(tab->text);
-            VecAppend(menuItems, item);
-            AppendMenuW(menu, MF_OWNERDRAW | (item->isSelected ? MF_CHECKED : 0), i + 1, (LPCWSTR)item);
+            popup.labels.Append(fmt("%d. %s", i + 1, tab->text));
+            if (!tab->isMarkdown && !tab->isPdf && len(tab->tooltip) > 0) {
+                popup.hasOtherDocs = true;
+            }
+        }
+        if (count == 0) {
+            return;
+        }
+        Vec<int> order;
+        if (tabs->onTabListOrder.IsValid()) {
+            tabs->onTabListOrder.Call(&order);
+        } else {
+            for (int i = 0; i < count; i++) {
+                VecAppend(order, i);
+            }
+        }
+        for (int idx : order) {
+            VecAppend(popup.columns[entries[idx]->isMarkdown ? 1 : 0], idx);
         }
         Rect r = BoundsInWindow();
-        POINT pt = {r.Right(), r.Bottom()};
+        POINT pt{r.Right(), r.Bottom()};
         ClientToScreen(hwnd, &pt);
-        int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_RIGHTBUTTON,
-                                 pt.x, pt.y, 0, hwnd, nullptr);
-        DestroyMenu(menu);
-        for (TabMenuItemData* m : menuItems) {
-            str::Free(m->label);
-            delete m;
+        int picked = ShowTabListPopup(popup, GetAncestor(hwnd, GA_ROOT), pt, pt.y - r.dy);
+        // The popup pumps messages, so resolve the chosen snapshot entry against the live tabs.
+        if (picked < 0 || picked >= count || !IsWindow(hwnd) ||
+            (TabsCtrl*)GetWindowLongPtrW(hwnd, GWLP_USERDATA) != tabs) {
+            return;
         }
-        // The menu pumps messages; the window or tab list may have changed.
-        if (!IsWindow(hwnd) || (TabsCtrl*)GetWindowLongPtrW(hwnd, GWLP_USERDATA) != tabs ||
-            cmd <= 0 || cmd > len(entries)) return;
-        int idx = VecFind(tabs->tabs, entries[cmd - 1]);
+        int idx = VecFind(tabs->tabs, entries[picked]);
         if (idx < 0 || idx == tabs->selectedIdx) return;
         bool prevent = TriggerSelectionChanging(tabs);
         if (prevent || !IsWindow(hwnd) || (TabsCtrl*)GetWindowLongPtrW(hwnd, GWLP_USERDATA) != tabs) return;
-        idx = VecFind(tabs->tabs, entries[cmd - 1]);
+        idx = VecFind(tabs->tabs, entries[picked]);
         if (idx < 0) return;
         tabs->SetSelected(idx);
         TriggerSelectionChanged(tabs);
@@ -1138,124 +1450,6 @@ LRESULT TabsCtrl::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
 
     switch (msg) {
-        case WM_MEASUREITEM: {
-            auto* mis = (MEASUREITEMSTRUCT*)lp;
-            if (!mis || mis->CtlType != ODT_MENU) {
-                break;
-            }
-            auto* item = (TabMenuItemData*)mis->itemData;
-            if (!item) {
-                break;
-            }
-            PlatformFont* f = GetFont();
-            TempStr txt = fmt("%d. %s", item->num, item->label);
-            Size sz = f ? PlatformFontMeasureText(f, txt) : Size{160, 20};
-            int lineH = f ? PlatformFontLineHeight(f) : DpiScale(18);
-            int padX = DpiScale(12);
-            int checkW = DpiScale(22);
-            int badgeW = item->isMarkdown ? DpiScale(42) : DpiScale(12);
-            mis->itemWidth = std::max(DpiScale(200), std::min(DpiScale(520), checkW + sz.dx + badgeW + padX));
-            mis->itemHeight = std::max(DpiScale(28), lineH + DpiScale(10));
-            return TRUE;
-        }
-
-        case WM_DRAWITEM: {
-            auto* dis = (DRAWITEMSTRUCT*)lp;
-            if (!dis || dis->CtlType != ODT_MENU) {
-                break;
-            }
-            auto* item = (TabMenuItemData*)dis->itemData;
-            if (!item) {
-                break;
-            }
-            HDC hdc = dis->hDC;
-            RECT rc = dis->rcItem;
-            bool hot = (dis->itemState & ODS_SELECTED) != 0;
-            bool lightTheme = IsLightColor(GetColor(kColTabBg));
-
-            COLORREF bg;
-            COLORREF fg;
-            COLORREF barCol;
-            if (item->isMarkdown) {
-                if (lightTheme) {
-                    bg = hot ? RGB(182, 232, 195) : RGB(218, 245, 224);
-                    fg = RGB(16, 72, 34);
-                    barCol = RGB(34, 134, 58);
-                } else {
-                    bg = hot ? RGB(38, 92, 58) : RGB(26, 66, 42);
-                    fg = RGB(216, 248, 224);
-                    barCol = RGB(63, 185, 80);
-                }
-            } else {
-                if (lightTheme) {
-                    bg = hot ? RGB(224, 234, 248) : (item->isSelected ? RGB(240, 245, 252) : RGB(250, 251, 252));
-                    fg = RGB(30, 34, 38);
-                    barCol = RGB(9, 105, 218);
-                } else {
-                    bg = hot ? RGB(64, 70, 82) : (item->isSelected ? RGB(52, 56, 66) : RGB(40, 42, 46));
-                    fg = RGB(232, 236, 240);
-                    barCol = RGB(68, 147, 248);
-                }
-            }
-
-            HBRUSH hBg = CreateSolidBrush(bg);
-            FillRect(hdc, &rc, hBg);
-            DeleteObject(hBg);
-
-            if (item->isSelected) {
-                RECT rcBar = {rc.left, rc.top + DpiScale(3), rc.left + DpiScale(3), rc.bottom - DpiScale(3)};
-                HBRUSH hBar = CreateSolidBrush(barCol);
-                FillRect(hdc, &rcBar, hBar);
-                DeleteObject(hBar);
-            }
-
-            PlatformFont* baseFont = GetFont();
-            PlatformFont* drawFont = (item->isSelected && baseFont) ? GetBoldPlatformFont(baseFont) : baseFont;
-            if (!drawFont) {
-                drawFont = baseFont;
-            }
-            HFONT hf = drawFont ? drawFont->GetHFont() : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
-            HFONT oldFont = (HFONT)SelectObject(hdc, hf);
-            int oldBk = SetBkMode(hdc, TRANSPARENT);
-            COLORREF oldFg = SetTextColor(hdc, fg);
-
-            int checkW = DpiScale(22);
-            if (item->isSelected) {
-                RECT rcChk = {rc.left + DpiScale(4), rc.top, rc.left + checkW, rc.bottom};
-                DrawTextW(hdc, L"\x2713", 1, &rcChk, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            }
-
-            int rightPad = DpiScale(10);
-            if (item->isMarkdown) {
-                int badgeW = DpiScale(28);
-                int badgeH = DpiScale(16);
-                int bx = rc.right - DpiScale(8) - badgeW;
-                int by = rc.top + ((rc.bottom - rc.top) - badgeH) / 2;
-                RECT rcBadge = {bx, by, bx + badgeW, by + badgeH};
-                HBRUSH hBadge = CreateSolidBrush(lightTheme ? RGB(45, 164, 78) : RGB(46, 160, 67));
-                FillRect(hdc, &rcBadge, hBadge);
-                DeleteObject(hBadge);
-                SetTextColor(hdc, RGB(255, 255, 255));
-                PlatformFont* smallFont = baseFont ? GetScaledPlatformFont(baseFont, 78) : nullptr;
-                HFONT oldSmall = smallFont ? (HFONT)SelectObject(hdc, smallFont->GetHFont()) : nullptr;
-                DrawTextW(hdc, L"MD", 2, &rcBadge, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-                if (oldSmall) {
-                    SelectObject(hdc, oldSmall);
-                }
-                SetTextColor(hdc, fg);
-                rightPad = badgeW + DpiScale(16);
-            }
-
-            RECT rcTxt = {rc.left + checkW, rc.top, std::max(rc.left + checkW, rc.right - rightPad), rc.bottom};
-            TempStr txt = fmt("%d. %s", item->num, item->label);
-            DrawTextW(hdc, CWStrTemp(txt), -1, &rcTxt, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-
-            SetTextColor(hdc, oldFg);
-            SetBkMode(hdc, oldBk);
-            SelectObject(hdc, oldFont);
-            return TRUE;
-        }
-
         case WM_NCHITTEST: {
             // parts that are HTTRANSPARENT are used to move the window
             if (!inTitleBar || hwnd == GetCapture()) {

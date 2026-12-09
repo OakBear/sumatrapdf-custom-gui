@@ -66,6 +66,14 @@ static bool IsWindowTabMarkdown(WindowTab* tab) {
     return false;
 }
 
+static bool IsWindowTabPdf(WindowTab* tab) {
+    if (tab->ctrl) {
+        DisplayModel* dm = tab->AsFixed();
+        return dm && EngineMupdfIsPdf(dm->GetEngine());
+    }
+    return GuessFileTypeFromName(tab->filePath, true) == FileType::PDF;
+}
+
 static void UpdateTabTitle(WindowTab* tab) {
     if (!tab) {
         return;
@@ -86,6 +94,7 @@ static void UpdateTabTitle(WindowTab* tab) {
         ti->fitToLabel = tab->IsAboutTab();
         mdChanged = (ti->isMarkdown != isMd);
         ti->isMarkdown = isMd;
+        ti->isPdf = IsWindowTabPdf(tab);
     }
     win->tabsCtrl->SetTextAndTooltip(idx, title, tooltip);
     if (mdChanged) {
@@ -554,6 +563,46 @@ static void MainWindowTabMigration(MainWindow* win, TabsCtrl::MigrationEvent* ev
     MaybeMigrateTab(tab, releaseWnd, ev->releasePoint);
 }
 
+static void CollectTabListOrder(MainWindow* win, Vec<int>* order) {
+    auto tabs = win->Tabs();
+    int selected = win->GetTabIdx(win->CurrentTab());
+    if (selected >= 0) {
+        VecAppend(*order, selected);
+    }
+    auto* history = win->tabSelectionHistory;
+    if (history) {
+        for (int i = len(*history) - 1; i >= 0; i--) {
+            int idx = win->GetTabIdx((*history)[i]);
+            if (idx >= 0 && idx != selected) {
+                VecAppend(*order, idx);
+            }
+        }
+    }
+
+    // Restored tabs that have not been viewed in this session use saved visit times.
+    struct RestoredTab {
+        int idx;
+        Str opened;
+    };
+    Vec<RestoredTab> restored;
+    for (int i = 0; i < len(tabs); i++) {
+        if (VecFind(*order, i) >= 0) {
+            continue;
+        }
+        FileState* state = tabs[i]->filePath ? FileHistoryFindByPath(tabs[i]->filePath) : nullptr;
+        VecAppend(restored, RestoredTab{i, state ? state->lastOpenedUtc : Str{}});
+    }
+    if (len(restored) > 1) {
+        std::sort(restored.begin(), restored.end(), [](const RestoredTab& a, const RestoredTab& b) {
+            int cmp = str::Cmp(a.opened, b.opened);
+            return cmp != 0 ? cmp > 0 : a.idx < b.idx;
+        });
+    }
+    for (const RestoredTab& tab : restored) {
+        VecAppend(*order, tab.idx);
+    }
+}
+
 void CreateTabbar(MainWindow* win) {
     if (win->frameDpi > 0) {
         DpiSet(win->frameDpi, win->frameDpi);
@@ -573,6 +622,7 @@ void CreateTabbar(MainWindow* win) {
     tabsCtrl->onSelectionChanged = MkFunc1(MainWindowTabSelectionChanged, win);
     tabsCtrl->onContextMenu = MkFunc1(TabsContextMenu, tabsCtrl);
     tabsCtrl->onTabMigration = MkFunc1(MainWindowTabMigration, win);
+    tabsCtrl->onTabListOrder = MkFunc1(CollectTabListOrder, win);
     tabsCtrl->onPlusClick = MkFunc0<MainWindow>(OnTabsPlusClick, win);
     tabsCtrl->Create(args);
     win->tabsCtrl = tabsCtrl;
@@ -738,6 +788,7 @@ WindowTab* AddTabToWindow(MainWindow* win, WindowTab* tab, bool deferUpdate) {
     newTab->userData = (UINT_PTR)tab;
     newTab->tabColor = tab->tabColor;
     newTab->isMarkdown = IsWindowTabMarkdown(tab);
+    newTab->isPdf = IsWindowTabPdf(tab);
     // a failed load can arrive in a tab created for it (ShowLoadErrorInTab)
     newTab->isError = tab->loadState == WindowTab::LoadState::Error;
 
