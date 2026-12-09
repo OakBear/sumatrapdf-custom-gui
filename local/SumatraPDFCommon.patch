@@ -1,0 +1,36 @@
+--- /tmp/sumatra-work-20261209/sumatrapdf/src/shared/SumatraPDFCommon.cpp	2026-11-06 21:32:22.000000000 +0800
++++ /cluster/home/it_stu107/for_antigravity/sumatrapdf-markdown-20261209/repo/local/SumatraPDFCommon.cpp	2026-12-09 09:47:26.000000000 +0800
+@@ -651,7 +651,20 @@
+ static TempStr PageInfoBarRightTemp(MainWindow* win) {
+     DocController* ctrl = win->ctrl;
+     if (IsBrowserDocController(ctrl)) {
+-        return {};
++        MarkdownModel* mm = ctrl ? ctrl->AsMarkdown() : nullptr;
++        if (!mm || mm->isHtml) {
++            return {};
++        }
++        str::Builder mdOut;
++        if (mm->wordCount > 0) {
++            AppendBarPart(mdOut, fmt("%d words", mm->wordCount));
++            if (mm->readMinutes > 0) {
++                AppendBarPart(mdOut, fmt("%d min", mm->readMinutes));
++            }
++        }
++        AppendBarPart(mdOut, fmt("%d%%", mm->scrollPercent));
++        AppendBarPart(mdOut, BuildZoomString(ctrl->GetZoomVirtual()));
++        return ToStrTemp(mdOut);
+     }
+     DisplayModel* dm = ctrl->AsFixed();
+     EngineBase* engine = dm ? dm->GetEngine() : nullptr;
+@@ -3433,6 +3446,11 @@
+     s.chmUseFixedPageUI = p->chmUI.useFixedPageUI;
+     s.markdownUseFixedPageUI = p->markdownUI.useFixedPageUI;
+     s.markdownPreserveLineBreaks = p->markdownUI.preserveLineBreaks;
++    s.markdownFolderBookMode = p->markdownUI.folderBookMode;
++    s.markdownStyle = fmt("%d|%d|%.2f|%s|%s|%d|%d", p->markdownUI.maxWidth, p->markdownUI.fontSize,
++                          p->markdownUI.lineHeight, p->markdownUI.fontName ? p->markdownUI.fontName : StrL(""),
++                          p->markdownUI.theme ? p->markdownUI.theme : StrL(""), (int)p->markdownUI.showFrontMatter,
++                          (int)p->markdownUI.enableMath);
+     s.explorerQuickLook = p->explorerQuickLook;
+     s.ebookLayout = EbookLayoutSnapshot();
+     s.aiChatStyle = AIChatStyleSnapshot();

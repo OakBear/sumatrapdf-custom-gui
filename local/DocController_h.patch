@@ -1,0 +1,11 @@
+--- /tmp/sumatra-work-20261209/sumatrapdf/src/shared/DocController.h	2026-11-06 21:32:22.000000000 +0800
++++ /cluster/home/it_stu107/for_antigravity/sumatrapdf-markdown-20261209/repo/local/DocController.h	2026-12-09 09:45:46.000000000 +0800
+@@ -72,6 +72,8 @@
+     // the controller replaced its TocTree (built in the background): show the
+     // new one. Must not return while anything still points into the old tree.
+     virtual void TocChanged(DocController*) = 0;
++    // Markdown reader metrics or ScrollSpy active heading changed
++    virtual void MarkdownStateChanged(DocController*) {}
+     // the DisplayModel's flat page numbering shifted because a chapter got
+     // (re)laid out; refresh anything keyed by pageNo (selection, find, toolbar,
+     // toc selection)

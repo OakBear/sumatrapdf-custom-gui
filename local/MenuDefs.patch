@@ -1,6 +1,45 @@
---- a/src/shared/MenuDefs.cpp
-+++ b/src/shared/MenuDefs.cpp
-@@ -615,22 +615,14 @@
+--- /tmp/sumatra-work-20261209/sumatrapdf/src/shared/MenuDefs.cpp	2026-11-06 21:32:22.000000000 +0800
++++ /cluster/home/it_stu107/for_antigravity/sumatrapdf-markdown-20261209/repo/local/MenuDefs.cpp	2026-12-09 09:43:27.000000000 +0800
+@@ -276,6 +276,11 @@
+         CmdShowWholePages,
+     },
+     {
++        // local addition: opens the interactive crop adjustment window
++        TrN("Adjust &Crop..."),
++        9001,
++    },
++    {
+         TrN("Read &Columns"),
+         CmdToggleReadColumns,
+     },
+@@ -328,6 +333,26 @@
+         CmdToggleBookmarks,
+     },
+     {
++        TrN("Markdown: Cycle Reader Theme"),
++        CmdMarkdownCycleTheme,
++    },
++    {
++        TrN("Markdown: Toggle Reading Width"),
++        CmdMarkdownToggleWidth,
++    },
++    {
++        TrN("Markdown: Toggle Preserve Line Breaks"),
++        CmdMarkdownToggleLineBreaks,
++    },
++    {
++        TrN("Markdown: Toggle Folder Book Mode"),
++        CmdMarkdownToggleFolderMode,
++    },
++    {
++        TrN("Markdown: Reload Document"),
++        CmdMarkdownReload,
++    },
++    {
+         TrN("Sho&w Thumbnails"),
+         CmdToggleThumbnails,
+     },
+@@ -615,22 +640,14 @@
  
  MenuDef menuDefFavorites[] = {
      {
@@ -25,7 +64,7 @@
          StrL(kMenuSeparator),
          0,
      },
-@@ -900,7 +892,7 @@
+@@ -900,7 +917,7 @@
          (UINT_PTR)menuDefReadAloud,
      },
      {
@@ -34,7 +73,7 @@
          (UINT_PTR)menuDefFavorites,
      },
      {
-@@ -1358,11 +1350,11 @@
+@@ -1358,11 +1375,11 @@
      },
      // note: strings cannot be "" or else items are not there
      {

@@ -397,6 +397,23 @@ void TabsPlusBtn::OnClick(VirtMouseEvent*) {
 static bool TriggerSelectionChanging(TabsCtrl* tabs);
 static void TriggerSelectionChanged(TabsCtrl* tabs);
 
+struct TabMenuItemData {
+    int num = 0;
+    bool isSelected = false;
+    bool isMarkdown = false;
+    Str label;
+};
+
+static bool IsTabVisibleInBar(TabsCtrl* tabs, int idx) {
+    if (!tabs || idx < 0 || idx >= tabs->TabCount()) {
+        return false;
+    }
+    if (!tabs->IsValidIdx(tabs->selectedIdx)) {
+        return true;
+    }
+    return tabs->tabs[idx]->isMarkdown == tabs->tabs[tabs->selectedIdx]->isMarkdown;
+}
+
 struct TabsListBtn : VirtCtrl {
     TabsCtrl* tabsCtrl = nullptr;
     TabsListBtn() {
@@ -428,19 +445,17 @@ struct TabsListBtn : VirtCtrl {
         HMENU menu = CreatePopupMenu();
         if (!menu) return;
         Vec<TabInfo*> entries;
+        Vec<TabMenuItemData*> menuItems;
         for (int i = 0; i < tabs->TabCount(); i++) {
             TabInfo* tab = tabs->GetTab(i);
             VecAppend(entries, tab);
-            // Numbering distinguishes identical titles and escaping keeps '&' literal.
-            std::wstring label = std::to_wstring(i + 1) + L". ";
-            const WCHAR* title = CWStrTemp(tab->text);
-            if (title) {
-                for (const WCHAR* c = title; *c; c++) {
-                    if (*c == L'&') label += L'&';
-                    label += *c;
-                }
-            }
-            AppendMenuW(menu, MF_STRING | (i == tabs->selectedIdx ? MF_CHECKED : 0), i + 1, label.c_str());
+            auto* item = new TabMenuItemData();
+            item->num = i + 1;
+            item->isSelected = (i == tabs->selectedIdx);
+            item->isMarkdown = tab->isMarkdown;
+            item->label = str::Dup(tab->text);
+            VecAppend(menuItems, item);
+            AppendMenuW(menu, MF_OWNERDRAW | (item->isSelected ? MF_CHECKED : 0), i + 1, (LPCWSTR)item);
         }
         Rect r = BoundsInWindow();
         POINT pt = {r.Right(), r.Bottom()};
@@ -448,6 +463,10 @@ struct TabsListBtn : VirtCtrl {
         int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_RIGHTBUTTON,
                                  pt.x, pt.y, 0, hwnd, nullptr);
         DestroyMenu(menu);
+        for (TabMenuItemData* m : menuItems) {
+            str::Free(m->label);
+            delete m;
+        }
         // The menu pumps messages; the window or tab list may have changed.
         if (!IsWindow(hwnd) || (TabsCtrl*)GetWindowLongPtrW(hwnd, GWLP_USERDATA) != tabs ||
             cmd <= 0 || cmd > len(entries)) return;
@@ -668,13 +687,21 @@ void TabsCtrl::LayoutTabs() {
         return;
     }
     // the "+" is square and always there. Fit-to-label tabs take what their label
-    // needs, the others share the rest
+    // needs, the others share the rest. Only tabs matching the active mode
+    // (PDF/non-Markdown vs Markdown) are shown in the top bar.
     int listDx = std::min(dy, rect.dx);
     int plusDx = std::min(dy, rect.dx - listDx);
     int availDx = std::max(0, rect.dx - plusDx - listDx);
     int restDx = availDx;
     int nRest = 0;
     for (int i = 0; i < nTabs; i++) {
+        bool vis = IsTabVisibleInBar(this, i);
+        tabCtrls[i]->visibility = vis ? Visibility::Visible : Visibility::Collapse;
+        if (!vis) {
+            tabCtrls[i]->closeBtn->visibility = Visibility::Collapse;
+            tabCtrls[i]->idealSize = {0, dy};
+            continue;
+        }
         if (!tabs[i]->fitToLabel) {
             nRest++;
             continue;
@@ -688,6 +715,9 @@ void TabsCtrl::LayoutTabs() {
     Vec<int> nameDx;
     if (!equalWidth) {
         for (int i = 0; i < nTabs; i++) {
+            if (tabCtrls[i]->visibility != Visibility::Visible) {
+                continue;
+            }
             if (!tabs[i]->fitToLabel) {
                 VecAppend(nameDx, FitToNameDx(this, tabs[i], dy));
             }
@@ -699,7 +729,7 @@ void TabsCtrl::LayoutTabs() {
     } else if (equalWidth) {
         dx = std::min(tabDefaultDx, nRest > 0 ? restDx / nRest : restDx);
     } else {
-        dx = FairShareCap(nameDx, restDx);
+        dx = len(nameDx) > 0 ? FairShareCap(nameDx, restDx) : tabDefaultDx;
     }
     dx = std::max(dx, std::min(tabDefaultDx, DpiScale(kTabMinDx)));
     tabSize = {dx, dy};
@@ -707,6 +737,9 @@ void TabsCtrl::LayoutTabs() {
     int totalW = 0;
     int nameIdx = 0;
     for (int i = 0; i < nTabs; i++) {
+        if (tabCtrls[i]->visibility != Visibility::Visible) {
+            continue;
+        }
         if (!tabs[i]->fitToLabel) {
             int tabDx = equalWidth ? dx : std::max(std::min(dx, nameDx[nameIdx++]),
                                                        std::min(tabDefaultDx, DpiScale(kTabMinDx)));
@@ -729,6 +762,10 @@ void TabsCtrl::LayoutTabs() {
     for (int i = 0; i < nTabs; i++) {
         int idx = isRtl ? (nTabs - 1 - i) : i;
         TabCtrl* t = tabCtrls[idx];
+        if (t->visibility != Visibility::Visible) {
+            t->SetBounds({-10000, -10000, 0, 0});
+            continue;
+        }
         Rect r = {x, 0, t->idealSize.dx, t->idealSize.dy};
         // absolute client coords; TabCtrl::SetBounds rebases via parent origin
         t->SetBounds({rect.x + r.x, rect.y + r.y, r.dx, r.dy});
@@ -791,7 +828,7 @@ TabsCtrl::MouseState TabsCtrl::TabStateFromMousePosition(const Point& p) {
             break;
         }
     }
-    if (!tab) {
+    if (!tab || tab->visibility != Visibility::Visible) {
         return res;
     }
     res.tabIdx = tab->Idx();
@@ -813,7 +850,8 @@ void TabsCtrl::UpdateHover(int tabUnderMouse) {
     int n = TabCount();
     for (int i = 0; i < n; i++) {
         TabCtrl* w = tabCtrls[i];
-        auto vis = w->CloseVisible() ? Visibility::Visible : Visibility::Collapse;
+        bool tabVis = (w->visibility == Visibility::Visible);
+        auto vis = (tabVis && w->CloseVisible()) ? Visibility::Visible : Visibility::Collapse;
         if (w->closeBtn->visibility != vis) {
             w->closeBtn->visibility = vis;
             changed = true;
@@ -1100,6 +1138,124 @@ LRESULT TabsCtrl::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
 
     switch (msg) {
+        case WM_MEASUREITEM: {
+            auto* mis = (MEASUREITEMSTRUCT*)lp;
+            if (!mis || mis->CtlType != ODT_MENU) {
+                break;
+            }
+            auto* item = (TabMenuItemData*)mis->itemData;
+            if (!item) {
+                break;
+            }
+            PlatformFont* f = GetFont();
+            TempStr txt = fmt("%d. %s", item->num, item->label);
+            Size sz = f ? PlatformFontMeasureText(f, txt) : Size{160, 20};
+            int lineH = f ? PlatformFontLineHeight(f) : DpiScale(18);
+            int padX = DpiScale(12);
+            int checkW = DpiScale(22);
+            int badgeW = item->isMarkdown ? DpiScale(42) : DpiScale(12);
+            mis->itemWidth = std::max(DpiScale(200), std::min(DpiScale(520), checkW + sz.dx + badgeW + padX));
+            mis->itemHeight = std::max(DpiScale(28), lineH + DpiScale(10));
+            return TRUE;
+        }
+
+        case WM_DRAWITEM: {
+            auto* dis = (DRAWITEMSTRUCT*)lp;
+            if (!dis || dis->CtlType != ODT_MENU) {
+                break;
+            }
+            auto* item = (TabMenuItemData*)dis->itemData;
+            if (!item) {
+                break;
+            }
+            HDC hdc = dis->hDC;
+            RECT rc = dis->rcItem;
+            bool hot = (dis->itemState & ODS_SELECTED) != 0;
+            bool lightTheme = IsLightColor(GetColor(kColTabBg));
+
+            COLORREF bg;
+            COLORREF fg;
+            COLORREF barCol;
+            if (item->isMarkdown) {
+                if (lightTheme) {
+                    bg = hot ? RGB(182, 232, 195) : RGB(218, 245, 224);
+                    fg = RGB(16, 72, 34);
+                    barCol = RGB(34, 134, 58);
+                } else {
+                    bg = hot ? RGB(38, 92, 58) : RGB(26, 66, 42);
+                    fg = RGB(216, 248, 224);
+                    barCol = RGB(63, 185, 80);
+                }
+            } else {
+                if (lightTheme) {
+                    bg = hot ? RGB(224, 234, 248) : (item->isSelected ? RGB(240, 245, 252) : RGB(250, 251, 252));
+                    fg = RGB(30, 34, 38);
+                    barCol = RGB(9, 105, 218);
+                } else {
+                    bg = hot ? RGB(64, 70, 82) : (item->isSelected ? RGB(52, 56, 66) : RGB(40, 42, 46));
+                    fg = RGB(232, 236, 240);
+                    barCol = RGB(68, 147, 248);
+                }
+            }
+
+            HBRUSH hBg = CreateSolidBrush(bg);
+            FillRect(hdc, &rc, hBg);
+            DeleteObject(hBg);
+
+            if (item->isSelected) {
+                RECT rcBar = {rc.left, rc.top + DpiScale(3), rc.left + DpiScale(3), rc.bottom - DpiScale(3)};
+                HBRUSH hBar = CreateSolidBrush(barCol);
+                FillRect(hdc, &rcBar, hBar);
+                DeleteObject(hBar);
+            }
+
+            PlatformFont* baseFont = GetFont();
+            PlatformFont* drawFont = (item->isSelected && baseFont) ? GetBoldPlatformFont(baseFont) : baseFont;
+            if (!drawFont) {
+                drawFont = baseFont;
+            }
+            HFONT hf = drawFont ? drawFont->GetHFont() : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+            HFONT oldFont = (HFONT)SelectObject(hdc, hf);
+            int oldBk = SetBkMode(hdc, TRANSPARENT);
+            COLORREF oldFg = SetTextColor(hdc, fg);
+
+            int checkW = DpiScale(22);
+            if (item->isSelected) {
+                RECT rcChk = {rc.left + DpiScale(4), rc.top, rc.left + checkW, rc.bottom};
+                DrawTextW(hdc, L"\x2713", 1, &rcChk, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
+
+            int rightPad = DpiScale(10);
+            if (item->isMarkdown) {
+                int badgeW = DpiScale(28);
+                int badgeH = DpiScale(16);
+                int bx = rc.right - DpiScale(8) - badgeW;
+                int by = rc.top + ((rc.bottom - rc.top) - badgeH) / 2;
+                RECT rcBadge = {bx, by, bx + badgeW, by + badgeH};
+                HBRUSH hBadge = CreateSolidBrush(lightTheme ? RGB(45, 164, 78) : RGB(46, 160, 67));
+                FillRect(hdc, &rcBadge, hBadge);
+                DeleteObject(hBadge);
+                SetTextColor(hdc, RGB(255, 255, 255));
+                PlatformFont* smallFont = baseFont ? GetScaledPlatformFont(baseFont, 78) : nullptr;
+                HFONT oldSmall = smallFont ? (HFONT)SelectObject(hdc, smallFont->GetHFont()) : nullptr;
+                DrawTextW(hdc, L"MD", 2, &rcBadge, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                if (oldSmall) {
+                    SelectObject(hdc, oldSmall);
+                }
+                SetTextColor(hdc, fg);
+                rightPad = badgeW + DpiScale(16);
+            }
+
+            RECT rcTxt = {rc.left + checkW, rc.top, std::max(rc.left + checkW, rc.right - rightPad), rc.bottom};
+            TempStr txt = fmt("%d. %s", item->num, item->label);
+            DrawTextW(hdc, CWStrTemp(txt), -1, &rcTxt, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+
+            SetTextColor(hdc, oldFg);
+            SetBkMode(hdc, oldBk);
+            SelectObject(hdc, oldFont);
+            return TRUE;
+        }
+
         case WM_NCHITTEST: {
             // parts that are HTTRANSPARENT are used to move the window
             if (!inTitleBar || hwnd == GetCapture()) {

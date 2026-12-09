@@ -1096,8 +1096,7 @@ void DisplayModel::GetDisplayState(FileState* fs) {
         }
         *fs->pageCrops = savedPageCrops;
     } else if (fs->pageCrops) {
-        delete fs->pageCrops;
-        fs->pageCrops = nullptr;
+        VecReset(*fs->pageCrops);
     }
 
     DisplayMode savedMode = GetDisplayMode();

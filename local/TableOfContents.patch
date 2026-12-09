@@ -1,6 +1,14 @@
---- a/src/TableOfContents.cpp
-+++ b/src/TableOfContents.cpp
-@@ -28,6 +28,7 @@
+--- /tmp/sumatra-work-20261209/sumatrapdf/src/TableOfContents.cpp	2026-11-06 21:32:22.000000000 +0800
++++ /cluster/home/it_stu107/for_antigravity/sumatrapdf-markdown-20261209/repo/local/TableOfContents.cpp	2026-12-09 09:47:32.000000000 +0800
+@@ -19,6 +19,7 @@
+ #include "Settings.h"
+ #include "AppSettings.h"
+ #include "DocController.h"
++#include "MarkdownModel.h"
+ #include "EngineBase.h"
+ #include "base/GuessFileType.h"
+ #include "EngineAll.h"
+@@ -28,6 +29,7 @@
  #include "Favorites.h"
  #include "WindowTab.h"
  #include "resource.h"
@@ -8,7 +16,7 @@
  #include "Commands.h"
  #include "Translations.h"
  #include "Tabs.h"
-@@ -45,6 +46,328 @@
+@@ -45,6 +47,328 @@
  
  // set tooltip for this item but only if the text isn't fully shown
  // TODO: I might have lost something in translation
@@ -337,7 +345,7 @@
  static void TocCustomizeTooltip(TreeView::GetTooltipEvent* ev) {
      auto* treeView = ev->treeView;
      auto ti = ev->treeItem;
-@@ -181,6 +504,7 @@
+@@ -181,6 +505,7 @@
      // and we need it to bail out early
      win->tocLoaded = false;
  
@@ -345,7 +353,59 @@
      win->tocTreeView->Clear();
      VecReset(win->tocMatchingItems);
  
-@@ -484,6 +808,10 @@
+@@ -246,6 +571,28 @@
+     return nullptr;
+ }
+ 
++static TocItem* FindNthHeadingItem(TreeModel* tm, TreeItem node, int targetIdx, int* curIdx) {
++    if (!tm || !node) {
++        return nullptr;
++    }
++    int n = tm->ChildCount(node);
++    for (int i = 0; i < n; i++) {
++        TreeItem child = tm->ChildAt(node, i);
++        auto* ti = (TocItem*)child;
++        if (!ti || IsUserBookmarkItem(ti)) {
++            continue;
++        }
++        if (*curIdx == targetIdx) {
++            return ti;
++        }
++        (*curIdx)++;
++        if (TocItem* sub = FindNthHeadingItem(tm, child, targetIdx, curIdx)) {
++            return sub;
++        }
++    }
++    return nullptr;
++}
++
+ void UpdateTocSelection(MainWindow* win, int currPageNo) {
+     if (win->pageThumbs && win->pageThumbs->active) {
+         win->pageThumbs->SetCurrentPage(currPageNo);
+@@ -255,11 +602,18 @@
+         return;
+     }
+ 
+-    // Browser (WebView2) markdown/HTML docs render a whole file as a single
+-    // "page" and we can't detect which heading is scrolled into view, so a
+-    // page-based update would select/highlight every heading in the file. Skip
+-    // it and leave the TOC selection wherever the user's last click put it.
+     if (win->ctrl && win->ctrl->AsMarkdown()) {
++        MarkdownModel* mm = win->ctrl->AsMarkdown();
++        if (!mm->isHtml && !(gSettings && gSettings->markdownUI.folderBookMode) && mm->activeHeadingIdx >= 0 &&
++            treeView->treeModel) {
++            int curIdx = 0;
++            TocItem* hItem = FindNthHeadingItem(treeView->treeModel, treeView->treeModel->Root(), mm->activeHeadingIdx,
++                                                &curIdx);
++            if (hItem) {
++                TreeItem toSelect = (TreeItem)FindVisibleParentTreeItem(treeView, hItem);
++                treeView->SelectItem(toSelect);
++            }
++        }
+         return;
+     }
+ 
+@@ -484,6 +838,10 @@
      if (ti == TreeModel::kNullItem) {
          pt = {ev->mouseScreen.x, ev->mouseScreen.y};
      }
@@ -356,7 +416,7 @@
      int pageNo = 0;
      TocItem* dti = (TocItem*)ti;
      IPageDestination* dest = dti ? dti->dest : nullptr;
-@@ -544,12 +872,12 @@
+@@ -544,12 +902,12 @@
          TempStr delText;
          if (win->ctrl->HasChapters()) {
              Location loc = win->ctrl->LocationFromPageNo(pageNo);
@@ -373,7 +433,7 @@
          }
  
          if (isBookmarked) {
-@@ -564,6 +892,17 @@
+@@ -564,6 +922,17 @@
          MenuRemove(popup, CmdFavoriteAdd);
          MenuRemove(popup, CmdFavoriteDel);
      }
@@ -391,7 +451,7 @@
      RemoveBadMenuSeparators(popup);
      MarkMenuOwnerDraw(popup);
      uint flags = TPM_RETURNCMD | TPM_RIGHTBUTTON;
-@@ -593,7 +932,11 @@
+@@ -593,7 +962,11 @@
              ExpandTocToCurrentPage(win);
              break;
          case CmdFavoriteAdd:
@@ -404,7 +464,7 @@
              break;
          case CmdFavoriteDel:
              DelFavorite(filePath, pageNo, win->ctrl);
-@@ -640,7 +983,10 @@
+@@ -640,7 +1013,10 @@
      }
  
      auto* tocTree = tab->ctrl ? tab->ctrl->GetToc() : nullptr;
@@ -416,7 +476,7 @@
          return;
      }
  
-@@ -650,7 +996,9 @@
+@@ -650,7 +1026,9 @@
      // consider a ToC tree right-to-left if a more than half of the
      // alphabetic characters are in a right-to-left script
      int l2r = 0, r2l = 0;
@@ -427,7 +487,7 @@
      bool isRTL = r2l > l2r;
  
      TreeView* treeView = win->tocTreeView;
-@@ -658,13 +1006,15 @@
+@@ -658,13 +1036,15 @@
      HwndSetRtl(hwnd, isRTL);
  
      UpdateControlsColors(win);
@@ -446,7 +506,7 @@
      if (SidebarPanel* p = SidebarPanelShowing(win, SidebarView::Bookmarks)) {
          RelayoutSidebarPanel(p);
      }
-@@ -677,14 +1027,17 @@
+@@ -677,14 +1057,17 @@
          return;
      }
      WindowTab* tab = win->CurrentTab();
@@ -466,7 +526,7 @@
  }
  
  // The controller swapped in a different TocTree (the markdown / html TOC is
-@@ -1040,6 +1393,10 @@
+@@ -1040,6 +1423,10 @@
          ReportIf(true);
          return;
      }
@@ -477,7 +537,7 @@
      GoToTocTreeItem(win, (TocItem*)ev->treeItem, true);
  }
  
-@@ -1066,6 +1423,10 @@
+@@ -1066,6 +1453,10 @@
          gTocSelChangedByMouseClick = true;
      }
      bool allowExternal = ev->byMouse;

@@ -1,0 +1,18 @@
+--- /tmp/sumatra-work-20261209/sumatrapdf/src/shared/Commands.h	2026-11-06 21:32:22.000000000 +0800
++++ /cluster/home/it_stu107/for_antigravity/sumatrapdf-markdown-20261209/repo/local/Commands.h	2026-12-09 09:42:58.000000000 +0800
+@@ -369,8 +369,14 @@
+     CmdToggleReadColumns = 563,
+     CmdToggleColumnsWholePage = 564,
+     CmdDebugShowDownloadedFonts = 565,
++    CmdTogglePageCrops = 566,
++    CmdMarkdownToggleFolderMode = 567,
++    CmdMarkdownCycleTheme = 568,
++    CmdMarkdownToggleWidth = 569,
++    CmdMarkdownToggleLineBreaks = 570,
++    CmdMarkdownReload = 571,
+ 
+-    CmdLast = 565,
++    CmdLast = 571,
+     CmdFirstCustom = CmdLast + 100,
+ 
+     // aliases, at the end to not mess ordering

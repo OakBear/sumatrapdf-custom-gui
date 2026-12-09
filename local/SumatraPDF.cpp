@@ -981,8 +981,19 @@ struct ControllerCallbackHandler : DocControllerCallback {
     }
     void FindAllResultReceived(Str payload) override { BrowserFindAllResultReceived(win, payload); }
     void TocChanged(DocController* ctrl) override;
+    void MarkdownStateChanged(DocController* ctrl) override;
     void PagesRenumbered(DisplayModel* dm) override;
 };
+
+void ControllerCallbackHandler::MarkdownStateChanged(DocController* ctrl) {
+    WindowTab* tab = FindTabByController(ctrl);
+    if (!tab || !IsCurrentTab(tab->win, tab)) {
+        return;
+    }
+    MainWindow* win = tab->win;
+    PageInfoBarUpdate(win);
+    UpdateTocSelection(win, ctrl->CurrentPageNo());
+}
 
 void ControllerCallbackHandler::TocChanged(DocController* ctrl) {
     WindowTab* tab = FindTabByController(ctrl);
@@ -998,7 +1009,7 @@ void ControllerCallbackHandler::TocChanged(DocController* ctrl) {
         ReloadTocTree(tab);
         return;
     }
-    if (tab->showToc) {
+    if (tab->showToc && !(ctrl && ctrl->AsMarkdown() && !ctrl->AsMarkdown()->isHtml)) {
         SetSidebarVisibility(win, true, gSettings->showFavorites);
     }
 }
@@ -1956,6 +1967,9 @@ static void ReplaceDocumentInCurrentTab(LoadArgs* args, DocController* ctrl, Fil
     Str path = args->FilePath();
     DisplayModel* dmForToc = ctrl ? ctrl->AsFixed() : nullptr;
     bool showToc = showTocByDefault(path, dmForToc ? dmForToc->GetEngine() : nullptr);
+    if (ctrl && ctrl->AsMarkdown() && !ctrl->AsMarkdown()->isHtml) {
+        showToc = false;
+    }
     bool showAsFullScreen = WIN_STATE_FULLSCREEN == gSettings->windowState;
     int showType = SW_NORMAL;
     if (gSettings->windowState == WIN_STATE_MAXIMIZED) {
@@ -1977,6 +1991,9 @@ static void ReplaceDocumentInCurrentTab(LoadArgs* args, DocController* ctrl, Fil
             showType = SW_MINIMIZE;
         }
         showToc = fs->showToc || gSettings->alwaysShowSidebar;
+        if (ctrl && ctrl->AsMarkdown() && !ctrl->AsMarkdown()->isHtml) {
+            showToc = false;
+        }
         tab->sidebarView = SidebarViewFromStr(fs->sidebarView, SidebarView::Bookmarks);
         if (win->ctrl && win->presentation) {
             showToc = tab->showTocPresentation;
@@ -2441,6 +2458,12 @@ void ReloadDocument(MainWindow* win, bool autoRefresh, bool canAskForPassword) {
     Str path = tab->filePath;
     if (len(path) == 0) {
         logf("ReloadDocument: tab->filePath is empty, auto refresh: %d\n", (int)autoRefresh);
+        return;
+    }
+    if (autoRefresh && tab->AsMarkdown() && !tab->AsMarkdown()->isHtml) {
+        if (gSettings && gSettings->markdownUI.liveReload) {
+            tab->AsMarkdown()->ReloadContent(true);
+        }
         return;
     }
     logf("ReloadDocument: %s, auto refresh: %d\n", path, (int)autoRefresh);
@@ -9759,11 +9782,26 @@ void ApplyChangedSettingsAndRelayout(const SettingsApplyState& before) {
             }
         }
     }
+    Str nowMdStyle = fmt("%d|%d|%.2f|%s|%s|%d|%d", p->markdownUI.maxWidth, p->markdownUI.fontSize,
+                         p->markdownUI.lineHeight, p->markdownUI.fontName ? p->markdownUI.fontName : StrL(""),
+                         p->markdownUI.theme ? p->markdownUI.theme : StrL(""), (int)p->markdownUI.showFrontMatter,
+                         (int)p->markdownUI.enableMath);
+    bool mdStyleChanged = !str::Eq(before.markdownStyle, nowMdStyle);
+    str::Free(before.markdownStyle);
+    str::Free(nowMdStyle);
     if (before.markdownUseFixedPageUI != p->markdownUI.useFixedPageUI ||
-        before.markdownPreserveLineBreaks != p->markdownUI.preserveLineBreaks) {
+        before.markdownFolderBookMode != p->markdownUI.folderBookMode) {
         for (MainWindow* w : gWindows) {
             if (IsMarkdownTab(w->CurrentTab())) {
                 ReloadDocument(w, false);
+            }
+        }
+    } else if (before.markdownPreserveLineBreaks != p->markdownUI.preserveLineBreaks || mdStyleChanged) {
+        for (MainWindow* w : gWindows) {
+            for (WindowTab* tab : w->Tabs()) {
+                if (MarkdownModel* mm = tab->AsMarkdown()) {
+                    mm->ReloadContent(false);
+                }
             }
         }
     }
@@ -10894,6 +10932,77 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
         case CmdShowGeneratedHTML:
             ShowGeneratedMarkdownHtml(win);
             break;
+
+        case CmdMarkdownToggleFolderMode: {
+            if (!win->AsMarkdown() || win->AsMarkdown()->isHtml) {
+                break;
+            }
+            gSettings->markdownUI.folderBookMode = !gSettings->markdownUI.folderBookMode;
+            ScheduleSaveSettings();
+            ReloadDocument(win, false);
+            ShowTemporaryNotification(win,
+                                      gSettings->markdownUI.folderBookMode
+                                          ? StrL("Markdown: Folder Book Mode")
+                                          : StrL("Markdown: Single Document Mode"),
+                                      kNotif5SecsTimeOut);
+            break;
+        }
+
+        case CmdMarkdownCycleTheme: {
+            if (!win->AsMarkdown() || win->AsMarkdown()->isHtml) {
+                break;
+            }
+            Str cur = gSettings->markdownUI.theme;
+            const char* nextTheme = "light";
+            if (str::EqI(cur, StrL("light"))) {
+                nextTheme = "dark";
+            } else if (str::EqI(cur, StrL("dark"))) {
+                nextTheme = "sepia";
+            } else if (str::EqI(cur, StrL("sepia"))) {
+                nextTheme = "auto";
+            }
+            str::ReplaceWithCopy(&gSettings->markdownUI.theme, Str(nextTheme));
+            ScheduleSaveSettings();
+            win->AsMarkdown()->ReloadContent(false);
+            ShowTemporaryNotification(win, fmt("Markdown theme: %s", Str(nextTheme)), kNotif5SecsTimeOut);
+            break;
+        }
+
+        case CmdMarkdownToggleWidth: {
+            if (!win->AsMarkdown() || win->AsMarkdown()->isHtml) {
+                break;
+            }
+            int w = gSettings->markdownUI.maxWidth;
+            int nextW = (w == 840) ? 1100 : (w == 1100 ? 0 : 840);
+            gSettings->markdownUI.maxWidth = nextW;
+            ScheduleSaveSettings();
+            win->AsMarkdown()->ReloadContent(false);
+            TempStr msg = nextW == 0 ? str::DupTemp(StrL("Markdown width: Full")) : fmt("Markdown width: %d px", nextW);
+            ShowTemporaryNotification(win, msg, kNotif5SecsTimeOut);
+            break;
+        }
+
+        case CmdMarkdownToggleLineBreaks: {
+            if (!win->AsMarkdown() || win->AsMarkdown()->isHtml) {
+                break;
+            }
+            gSettings->markdownUI.preserveLineBreaks = !gSettings->markdownUI.preserveLineBreaks;
+            ScheduleSaveSettings();
+            win->AsMarkdown()->ReloadContent(false);
+            ShowTemporaryNotification(win,
+                                      gSettings->markdownUI.preserveLineBreaks
+                                          ? StrL("Markdown: Preserve Line Breaks On")
+                                          : StrL("Markdown: Preserve Line Breaks Off"),
+                                      kNotif5SecsTimeOut);
+            break;
+        }
+
+        case CmdMarkdownReload: {
+            if (win->AsMarkdown() && !win->AsMarkdown()->isHtml) {
+                win->AsMarkdown()->ReloadContent(true);
+            }
+            break;
+        }
 
         case CmdOpenPrevFileInFolder:
         case CmdOpenNextFileInFolder:
@@ -15158,6 +15267,9 @@ static bool IsBrowserScrollKey(WPARAM key) {
            key == VK_PRIOR || key == VK_NEXT;
 }
 
+bool CommandPaletteHandleRecentPdfShortcut(const MSG& msg);
+bool CommandPaletteStartRecentPdfShortcut(const MSG& msg);
+
 static bool MaybeTranslateAccelerator(MSG& msg) {
     // TODO: why mouse events?
     bool doAccels = ((msg.message >= WM_KEYFIRST && msg.message <= WM_KEYLAST) ||
@@ -15317,6 +15429,9 @@ static bool MaybeTranslateAccelerator(MSG& msg) {
     if (TranslateAcceleratorW(hwndAccel, accels, &msg)) {
         return true;
     }
+    if (CommandPaletteStartRecentPdfShortcut(msg)) {
+        return true;
+    }
     if (isChordKey) {
         gIgnoreRepeatKey = 0;
     }
@@ -15422,6 +15537,12 @@ static int RunMessageLoop() {
 
     while (GetMessage(&msg, nullptr, 0, 0)) {
         tracelog::Heartbeat();
+        if (CommandPaletteHandleRecentPdfShortcut(msg)) {
+            if (msg.wParam == 'Y' && (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN)) {
+                gIgnoreRepeatKey = msg.wParam;
+            }
+            continue;
+        }
         if (PreTranslateMessage(msg)) {
             continue;
         }

@@ -1,0 +1,14 @@
+--- /tmp/sumatra-work-20261209/sumatrapdf/src/shared/CommandAvailability.cpp	2026-11-06 21:32:22.000000000 +0800
++++ /cluster/home/it_stu107/for_antigravity/sumatrapdf-markdown-20261209/repo/local/CommandAvailability.cpp	2026-12-09 09:43:33.000000000 +0800
+@@ -643,6 +643,11 @@
+     if (cmdId == CmdShowGeneratedHTML && !ctx.isMarkdown) {
+         return CommandVisibility::Hide;
+     }
++    if ((cmdId == CmdMarkdownToggleFolderMode || cmdId == CmdMarkdownCycleTheme ||
++         cmdId == CmdMarkdownToggleWidth || cmdId == CmdMarkdownToggleLineBreaks || cmdId == CmdMarkdownReload) &&
++        !ctx.isMarkdown) {
++        return CommandVisibility::Hide;
++    }
+ 
+     // a Shortcuts / toolbar entry is a clone with its own id, so it's the
+     // command it stands for that decides

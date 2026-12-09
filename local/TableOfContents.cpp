@@ -19,6 +19,7 @@
 #include "Settings.h"
 #include "AppSettings.h"
 #include "DocController.h"
+#include "MarkdownModel.h"
 #include "EngineBase.h"
 #include "base/GuessFileType.h"
 #include "EngineAll.h"
@@ -570,6 +571,28 @@ static TocItem* FindVisibleParentTreeItem(TreeView* treeView, TocItem* ti) {
     return nullptr;
 }
 
+static TocItem* FindNthHeadingItem(TreeModel* tm, TreeItem node, int targetIdx, int* curIdx) {
+    if (!tm || !node) {
+        return nullptr;
+    }
+    int n = tm->ChildCount(node);
+    for (int i = 0; i < n; i++) {
+        TreeItem child = tm->ChildAt(node, i);
+        auto* ti = (TocItem*)child;
+        if (!ti || IsUserBookmarkItem(ti)) {
+            continue;
+        }
+        if (*curIdx == targetIdx) {
+            return ti;
+        }
+        (*curIdx)++;
+        if (TocItem* sub = FindNthHeadingItem(tm, child, targetIdx, curIdx)) {
+            return sub;
+        }
+    }
+    return nullptr;
+}
+
 void UpdateTocSelection(MainWindow* win, int currPageNo) {
     if (win->pageThumbs && win->pageThumbs->active) {
         win->pageThumbs->SetCurrentPage(currPageNo);
@@ -579,11 +602,18 @@ void UpdateTocSelection(MainWindow* win, int currPageNo) {
         return;
     }
 
-    // Browser (WebView2) markdown/HTML docs render a whole file as a single
-    // "page" and we can't detect which heading is scrolled into view, so a
-    // page-based update would select/highlight every heading in the file. Skip
-    // it and leave the TOC selection wherever the user's last click put it.
     if (win->ctrl && win->ctrl->AsMarkdown()) {
+        MarkdownModel* mm = win->ctrl->AsMarkdown();
+        if (!mm->isHtml && !(gSettings && gSettings->markdownUI.folderBookMode) && mm->activeHeadingIdx >= 0 &&
+            treeView->treeModel) {
+            int curIdx = 0;
+            TocItem* hItem = FindNthHeadingItem(treeView->treeModel, treeView->treeModel->Root(), mm->activeHeadingIdx,
+                                                &curIdx);
+            if (hItem) {
+                TreeItem toSelect = (TreeItem)FindVisibleParentTreeItem(treeView, hItem);
+                treeView->SelectItem(toSelect);
+            }
+        }
         return;
     }
 

@@ -1,0 +1,1 @@
+efa188ff744af702559512786b3819873afbfc6fb683cb06fd42c066a3a229cc  SumatraPDF-static-markdown.exe

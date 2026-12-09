@@ -1,0 +1,35 @@
+--- /tmp/sumatra-work-20261209/sumatrapdf/src/gui/win/BrowserDocView.cpp	2026-11-06 21:32:22.000000000 +0800
++++ /cluster/home/it_stu107/for_antigravity/sumatrapdf-markdown-20261209/repo/local/BrowserDocView.cpp	2026-12-09 11:33:21.000000000 +0800
+@@ -127,7 +127,7 @@
+         self->cb->OnFindAllResult(fmt("%d %d %s", st.Int(0), st.Int(1), st.Text(2)));
+         return;
+     }
+-    logf("BrowserOnJsNotify: unhandled '%s'\n", method);
++    self->cb->OnJsNotify(method, paramsJson);
+ }
+ 
+ bool BrowserDocView::ResourceGet(void* ctx, Str path, WebViewResourceResult* res) {
+@@ -195,7 +195,14 @@
+     if (vk == VK_ESCAPE) {
+         return kWebViewForwardKey;
+     }
+-    return SafeAcceleratorCmd(vk, ctrl, shift, alt);
++    int cmd = SafeAcceleratorCmd(vk, ctrl, shift, alt);
++    if (cmd != 0) {
++        return cmd;
++    }
++    if (vk == 'Y' && alt && !ctrl) {
++        return kWebViewForwardKey;
++    }
++    return 0;
+ }
+ 
+ void BrowserDocView::SubclassParent() {
+@@ -703,6 +710,7 @@
+     void DownloadData(Str url, Str data) override { cb->DownloadData(url, data); }
+     void OnFindResult(int gen, int current, int total) override { cb->OnFindResult(gen, current, total); }
+     void OnFindAllResult(Str payload) override { cb->OnFindAllResult(payload); }
++    void OnJsNotify(Str method, Str paramsJson) override { cb->OnJsNotify(method, paramsJson); }
+ };
+ 
+ struct BrowserView {

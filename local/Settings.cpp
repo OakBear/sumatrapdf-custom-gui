@@ -254,14 +254,33 @@ static const StructInfo gChmUIInfo = {
 static const FieldInfo gMarkdownUIFields[] = {
     {offsetof(MarkdownUI, useFixedPageUI), SettingType::Bool, false},
     {offsetof(MarkdownUI, preserveLineBreaks), SettingType::Bool, false},
+    {offsetof(MarkdownUI, folderBookMode), SettingType::Bool, false},
+    {offsetof(MarkdownUI, maxWidth), SettingType::Int, 840},
+    {offsetof(MarkdownUI, fontSize), SettingType::Int, 16},
+    {offsetof(MarkdownUI, lineHeight), SettingType::Float, (intptr_t)"1.65"},
+    {offsetof(MarkdownUI, fontName), SettingType::String, (intptr_t)""},
+    {offsetof(MarkdownUI, theme), SettingType::String, (intptr_t)"auto"},
+    {offsetof(MarkdownUI, showFrontMatter), SettingType::Bool, true},
+    {offsetof(MarkdownUI, enableMath), SettingType::Bool, true},
+    {offsetof(MarkdownUI, liveReload), SettingType::Bool, true},
 };
 static const StructInfo gMarkdownUIInfo = {
     sizeof(MarkdownUI),
-    2,
+    11,
     gMarkdownUIFields,
-    "UseFixedPageUI\0PreserveLineBreaks",
-    "if true, use MuPDF (cmark-gfm) to render markdown; if false, use WebView2 browser view when available\0if true, "
-    "preserve source line breaks in the Markdown browser view; false uses standard Markdown paragraph wrapping",
+    "UseFixedPageUI\0PreserveLineBreaks\0FolderBookMode\0MaxWidth\0FontSize\0LineHeight\0FontName\0Theme\0"
+    "ShowFrontMatter\0EnableMath\0LiveReload",
+    "if true, use MuPDF (cmark-gfm) to render markdown; if false, use dedicated Markdown reader view when available\0"
+    "if true, preserve source line breaks in the Markdown reader view; false uses standard Markdown paragraph wrapping\0"
+    "if true, group sibling .md files in the directory as a multi-page book; false opens each markdown file alone\0"
+    "maximum content column width in CSS pixels (0 = full width)\0"
+    "base font size in CSS pixels for Markdown reader mode\0"
+    "line-height multiplier for Markdown reader mode (e.g. 1.65)\0"
+    "optional CSS font-family override for Markdown reader mode; empty uses clean system/CJK defaults\0"
+    "reader color theme for Markdown mode: auto, light, dark, or sepia\0"
+    "if true, parse leading YAML front matter into a collapsible metadata card\0"
+    "if true, render $...$ and $$...$$ LaTeX math with offline KaTeX\0"
+    "if true, reload modified markdown files in-place while preserving scroll position",
     false};
 
 static const FieldInfo gHtmlUIFields[] = {
@@ -1091,6 +1110,7 @@ static const FieldInfo gSettingsFields[] = {
     {offsetof(Settings, preventSleepInFullscreen), SettingType::Bool, true},
     {offsetof(Settings, tabWidth), SettingType::Int, 300},
     {offsetof(Settings, tabsEqualWidth), SettingType::Bool, true},
+    {offsetof(Settings, recentPdfTabLimit), SettingType::Int, 8},
     {offsetof(Settings, theme), SettingType::String, (intptr_t)"Light"},
     {offsetof(Settings, helpTheme), SettingType::String, (intptr_t)"app", false, gEnumSettingsHelpTheme, nullptr},
     {offsetof(Settings, lastLightTheme), SettingType::String, (intptr_t)"", true},
@@ -1196,7 +1216,7 @@ static const FieldInfo gSettingsFields[] = {
 };
 const StructInfo gSettingsInfo = {
     sizeof(Settings),
-    189,
+    (int)dimof(gSettingsFields),
     gSettingsFields,
     "\0\0DefaultDisplayMode\0DefaultZoom\0DisableJavaScript\0AllowExternalImages\0EnableTeXEnhancements\0EscToExit\0Ful"
     "lPathInTitle\0InverseSearchCmdLine\0LazyLoading\0MainWindowBackground\0NoHomeTab\0NoCaj2pdfConverterDownload\0Home"
@@ -1212,7 +1232,8 @@ const StructInfo gSettingsInfo = {
     "Numbers\0TocWrapText\0AutoGenerateTOC\0ShowStartPage\0SidebarDx\0Scrollbars\0ScrollbarInSinglePage\0SmoothScroll\0"
     "ScrollLineAmount\0SaveMemory\0PaddingAfterLastPage\0ContinuousScrollFollowsRotation\0IgnoreDestinationZoom\0Highli"
     "ghtLinkDestination\0CitationHoverDelay\0ReadAloudVoiceId\0ReadAloudSpeed\0ReadingAutoScrollSpeed\0ReadingAutoScrol"
-    "lMinutes\0ReadingBar\0FastScrollOverScrollbar\0PreventSleepInFullscreen\0TabWidth\0TabsEqualWidth\0Theme\0HelpThem"
+    "lMinutes\0ReadingBar\0FastScrollOverScrollbar\0PreventSleepInFullscreen\0TabWidth\0TabsEqualWidth\0RecentPdfTabLimit"
+    "\0Theme\0HelpThem"
     "e\0LastLightTheme\0LastDarkTheme\0DocumentColorsFollowTheme\0TocDy\0SidebarMiddleDy\0ToolbarCustomLayout\0ToolbarS"
     "howReadAloud\0ToolbarSize\0TreeFontName\0TreeFontSize\0UIFontSize\0DisableAntiAlias\0EngineeringDrawingEnhance\0Di"
     "sableAutoLinks\0UseSysColors\0UseTabs\0ShowCaption\0SelectionToolbar\0SelectionToolbarLayout\0TabsMru\0CtrlTabSimp"
@@ -1336,7 +1357,8 @@ const StructInfo gSettingsInfo = {
     "on the page to keep your place. Highlight fills the band; Invert dims everything else\0if true, mouse wheel "
     "scrolling is faster when mouse is over a scrollbar\0if true, prevents the screen from turning off when in "
     "fullscreen or presentation mode\0maximum width of a single tab, in pixels at 100% display scaling (at least "
-    "60)\0if true, all tabs are equally wide. If false, a tab is as wide as its file name needs, up to TabWidth\0valid "
+    "60)\0if true, all tabs are equally wide. If false, a tab is as wide as its file name needs, up to TabWidth\0maximum previous PDFs shown by Alt+Y "
+    "(0 disables the shortcut, maximum 100)\0valid "
     "themes: Light, Dark, Light Warm, Dark from 3.5, Charcoal, Solarized Light, Solarized Dark, Dracula, Nebula, "
     "Greeny, Choco, Purpy, One Dark, Monokai, Nord, GitHub Dark, Catppuccin Mocha, Tokyo Night, Gruvbox, Night Owl, "
     "Ayu, Palenight, System\0color theme of the in-app manual (F1): app (follow the app's theme), light or dark. The "

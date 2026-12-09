@@ -22,6 +22,7 @@ pdf-reference-page*.png
 
 # preview builds are distributed via GitHub Releases, not committed
 dist/*-preview.exe
+dist/SumatraPDF-static-markdown.exe
 
 # stray test scratch dirs created in the workspace root
 tmpsumatra-*/

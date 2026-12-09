@@ -1,0 +1,31 @@
+--- /tmp/sumatra-work-20261209/sumatrapdf/src/shared/MarkdownModel.h	2026-11-06 21:32:22.000000000 +0800
++++ /cluster/home/it_stu107/for_antigravity/sumatrapdf-markdown-20261209/repo/local/MarkdownModel.h	2026-12-09 11:09:06.000000000 +0800
+@@ -38,6 +38,12 @@
+ 
+     Str fileName;
+     Str baseDir;
++    Str docTitle;
++    Str lastApiPayload;
++    int wordCount = 0;
++    int readMinutes = 0;
++    int scrollPercent = 0;
++    int activeHeadingIdx = -1;
+     // true when displaying .html/.htm files: they are served to the browser raw
+     // instead of being rendered from markdown, and the sibling TOC scans .html
+     bool isHtml = false;
+@@ -48,8 +54,15 @@
+     // set while opening a document a link points at is queued on the UI thread
+     MarkdownLaunchTask* launchTask = nullptr;
+     Arena* poolAlloc = nullptr;
++    StrVec navHistoryUrls;
++    StrVec navHistoryFiles;
+ 
+     bool Load(Str fileName);
++    void RebuildTocAsync();
++    void ReloadContent(bool rebuildToc = true);
++    void OnReaderState(int words, int readMin, int scrollPct, int headingIdx);
++    void OnWorkspaceOpenFile(Str path, Str mode);
++    void OnWorkspaceSetPref(Str key, Str val);
+     void SetToc(TocTree*);
+     void MaybeCaptureThumbnail(Str filePath);
+     bool DisplayPage(Str pageUrl) override;

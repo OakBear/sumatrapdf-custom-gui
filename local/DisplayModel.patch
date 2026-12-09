@@ -1,0 +1,373 @@
+--- /tmp/sumatra-work-20261209/sumatrapdf/src/shared/DisplayModel.cpp	2026-11-06 21:32:22.000000000 +0800
++++ /cluster/home/it_stu107/for_antigravity/sumatrapdf-markdown-20261209/repo/local/DisplayModel.cpp	2026-12-09 10:59:28.000000000 +0800
+@@ -48,6 +48,11 @@
+ #include "base/Timer.h"
+ #include "base/UITask.h"
+ #include "base/Win.h"
++#include "base/Pixmap.h"
++#include "BrissCrop.h"
++#include "PageCacheTrim.h"
++#include "TraceLog.h"
++#include "TrimSched.h"
+ #include "gui/Dpi.h"
+ 
+ #include "gui/UIModels.h"
+@@ -412,6 +417,133 @@
+     return userCrop;
+ }
+ 
++// defined further down, after the per-page crop helper it wraps
++void DisplayModelApplyPageCrops(DisplayModel* dm, const RectF* fractions, int count);
++
++// Per-page crops, as fractions of each page's media box, in page order.
++// Saved with the document so a whole-document Briss analysis is done once: the
++// rectangles come back on the next open instead of being measured again.
++// Empty: this document has no stored per-page crops.
++Vec<RectF> DisplayModel::GetPageCropFractions() const {
++    Vec<RectF> res;
++    int n = PageCount();
++    for (int pageNo = 1; pageNo <= n; pageNo++) {
++        PageInfo* pi = GetPageInfo(pageNo);
++        RectF media = PageMediaBox(pageNo);
++        if (!pi || !pi->contentBoxCalculated || media.dx <= 0 || media.dy <= 0) {
++            return Vec<RectF>();
++        }
++        RectF c = pi->contentBox;
++        VecAppend(res, RectF((c.x - media.x) / media.dx, (c.y - media.y) / media.dy, c.dx / media.dx,
++                         c.dy / media.dy));
++    }
++    return res;
++}
++
++void DisplayModel::ApplyPageCropFractions(const Vec<RectF>& fractions) {
++    if (len(fractions) != PageCount()) {
++        return;
++    }
++    // Remember them so "show whole pages" can come back without re-analysing
++    Vec<float> flat;
++    for (const RectF& r : fractions) {
++        VecAppend(flat, r.x);
++        VecAppend(flat, r.y);
++        VecAppend(flat, r.dx);
++        VecAppend(flat, r.dy);
++    }
++    savedPageCrops = flat;
++    pageCropsOn = true;
++    DisplayModelApplyPageCrops(this, fractions.els, len(fractions));
++}
++
++// The crops last analysed for this document: the ones just applied, or the
++// ones that came back from the session file when the document was opened.
++Vec<RectF> DisplayModel::GetSavedPageCropFractions() const {
++    Vec<RectF> res;
++    if (len(savedPageCrops) != 4 * PageCount()) {
++        return res;
++    }
++    for (int i = 0; i + 3 < len(savedPageCrops); i += 4) {
++        VecAppend(res, RectF(savedPageCrops[i], savedPageCrops[i + 1], savedPageCrops[i + 2], savedPageCrops[i + 3]));
++    }
++    return res;
++}
++
++// Runs from the event loop after the opening layout, so the relayout that
++// applying the crops causes doesn't nest inside the first one.
++void DisplayModel::ApplySavedPageCropsQueued() {
++    pendingPageCropsApply = false;
++    if (len(savedPageCrops) != 4 * PageCount()) {
++        return;
++    }
++    Vec<RectF> crops;
++    int n = len(savedPageCrops);
++    for (int i = 0; i + 3 < n; i += 4) {
++        VecAppend(crops, RectF(savedPageCrops[i], savedPageCrops[i + 1], savedPageCrops[i + 2],
++                               savedPageCrops[i + 3]));
++    }
++    ApplyPageCropFractions(crops);
++}
++
++// Back to the untouched page: drops the per-page crops (the saved copy stays,
++// so TogglePageCrops can bring them back) and the single-rectangle crop.
++void DisplayModel::ClearPageCrops() {
++    if (!pagesInfo) {
++        return;
++    }
++    int n = PageCount();
++    for (int pageNo = 1; pageNo <= n; pageNo++) {
++        PageInfo* pi = GetPageInfo(pageNo);
++        if (!pi) {
++            continue;
++        }
++        pi->contentBox = RectF();
++        pi->contentBoxCalculated = false;
++    }
++    pageCropsOn = false;
++    // the per-page boxes are the crop now; the old single rectangle and the
++    // automatic trim measurement must both go, or they'd re-crop on top
++    userCrop = RectF();
++    trimEmptyMargins = false;
++    RelayoutForTrim();
++}
++
++// Briss-style crop: not one rectangle for the document but one per group of
++// same-sized pages, because a scan where page 12 has a header and page 13
++// doesn't must not crop page 12's header away. The per-page rectangles land in
++// PageInfo::contentBox, the same field the trim feature uses, so layout,
++// rendering and hit testing all follow without further changes.
++void DisplayModelApplyPageCrops(DisplayModel* dm, const RectF* fractions, int count) {
++    if (!dm || !fractions || count <= 0) {
++        return;
++    }
++    int n = dm->PageCount();
++    if (count < n) {
++        n = count;
++    }
++    for (int pageNo = 1; pageNo <= n; pageNo++) {
++        PageInfo* pi = dm->GetPageInfo(pageNo);
++        if (!pi) {
++            continue;
++        }
++        RectF f = fractions[pageNo - 1];
++        RectF media = dm->PageMediaBox(pageNo);
++        if (f.IsEmpty() || f.dx <= 0 || f.dy <= 0) {
++            // no usable content found: show the page uncropped
++            pi->contentBox = media;
++        } else {
++            pi->contentBox = RectF(media.x + f.x * media.dx, media.y + f.y * media.dy, f.dx * media.dx, f.dy * media.dy);
++        }
++        pi->contentBoxCalculated = true;
++    }
++    // the per-page boxes replace the document-wide one; the layout only looks at
++    // contentBox while trimEmptyMargins is on
++    dm->SetUserCrop(RectF());
++    dm->SetTrimEmptyMargins(true);
++    dm->RelayoutForTrim();
++}
++
+ void DisplayModel::SetAutoScrollSpeed(float speed) {
+     autoScrollSpeed = speed;
+ }
+@@ -955,6 +1087,17 @@
+     SetFileStatePath(fs, fileNameA);
+ 
+     fs->useDefaultState = !gSettings->rememberStatePerDocument;
++    // the Briss per-page crops travel with the document: analysing a scanned
++    // book walks every page and takes minutes, so it must not have to run again
++    // after closing. Only the rectangles are stored; the PDF is never written.
++    if (len(savedPageCrops) == 4 * PageCount()) {
++        if (!fs->pageCrops) {
++            fs->pageCrops = new Vec<float>();
++        }
++        *fs->pageCrops = savedPageCrops;
++    } else if (fs->pageCrops) {
++        VecReset(*fs->pageCrops);
++    }
+ 
+     DisplayMode savedMode = GetDisplayMode();
+     float savedZoom = zoomVirtual;
+@@ -2217,6 +2360,18 @@
+     if (!pagesInfo) {
+         return;
+     }
++    // Slow layouts are what the user feels as "the window froze"; log the ones
++    // that take long enough to notice.
++    ULONGLONG relayoutStartedAt = GetTickCount64();
++    tracelog::Stage("layout");
++    defer {
++        ULONGLONG ms = GetTickCount64() - relayoutStartedAt;
++        if (ms >= 100) {
++            tracelog::Event("layout: %d pages zoom=%.2f %llu ms", PageCount(), (double)zoomReal,
++                            (unsigned long long)ms);
++        }
++        tracelog::Stage("idle");
++    };
+ 
+     rotation = NormalizeRotation(newRotation);
+     zoomVirtual = newZoomVirtual;
+@@ -2344,6 +2499,16 @@
+         RecalcVisibleParts();
+     }
+ 
++    // Local: the Briss per-page crops saved for this document are applied here,
++    // on the first layout, so opening a document that was analysed before comes
++    // up already cropped without a second pass over every page. Do this after
++    // the layout the tab needs, never during it: it triggers one more relayout.
++    if (openingLayout && !pendingPageCropsApply && len(savedPageCrops) == 4 * PageCount()) {
++        pendingPageCropsApply = true;
++        uitask::Post(MkMethod0<DisplayModel, &DisplayModel::ApplySavedPageCropsQueued>(this),
++                     "ApplySavedPageCrops");
++    }
++
+     // Page 1 of a rotated stack does not start at the canvas origin.
+     if (openingLayout && ScrollFollowsRotation()) {
+         int pageNo = ValidPageNo(startPage) ? startPage : 1;
+@@ -2482,6 +2647,20 @@
+     PageMediaBox(pageNo);
+ }
+ 
++// Set when a call stopped at its time budget with pages still to measure: the
++// message loop picks the work up again once the UI is idle.
++static volatile bool gTrimPending = false;
++
++bool TrimDetectionPending() {
++    return gTrimPending;
++}
++
++// Measuring a page means rendering it small and analysing the pixels, which
++// costs tens of milliseconds per page. A whole document's worth at once is what
++// used to freeze the window right after opening a big file, so each call only
++// gets this much time and hands the rest to the idle handler.
++constexpr ULONGLONG kTrimBudgetMs = 30;
++
+ bool DisplayModel::EnsureTrimEmptyMarginsForVisiblePages() {
+     if (!trimEmptyMargins || !pagesInfo || inTrimMarginsUpdate) {
+         return false;
+@@ -2492,6 +2671,8 @@
+     };
+ 
+     bool anyTrimmed = false;
++    gTrimPending = false;
++    ULONGLONG startedAt = GetTickCount64();
+     constexpr int kMaxRelayouts = 4;
+     for (int i = 0; i < kMaxRelayouts; i++) {
+         int nInPass = 0;
+@@ -2500,17 +2681,110 @@
+             if (!pi || pi->visibleRatio <= 0 || pi->contentBoxCalculated) {
+                 continue;
+             }
+-            pi->contentBoxCalculated = true;
++            if (GetTickCount64() - startedAt > kTrimBudgetMs) {
++                gTrimPending = true;
++                break;
++            }
++            ULONGLONG pageStartedAt = GetTickCount64();
++            tracelog::Stage("trim-detect");
+             RectF cbox = engine->PageContentBox(pageNo);
++            if (engine->kind == kindEngineMupdf && str::EqI(engine->defaultExt, StrL(".pdf"))) {
++                // Render a small, opaque, unrecolored page for pixel analysis.
++                auto detect = [&]() -> bool {
++                    RectF media = PageMediaBox(pageNo);
++                    if (media.IsEmpty() || !std::isfinite(media.dx) || !std::isfinite(media.dy)) return false;
++                    // Same detail as the crop dialog's analysis (about 0.94 pt per
++                    // pixel for A4, i.e. the 898 px it used before), scaled to the
++                    // page so a huge canvas keeps enough resolution, and capped.
++                    float longest = std::max(media.dx, media.dy);
++                    int targetPx = (int)(longest / 0.94f);
++                    if (targetPx < 400) {
++                        targetPx = 400;
++                    }
++                    if (targetPx > 1600) {
++                        targetPx = 1600;
++                    }
++                    float scale = (float)targetPx / longest;
++                    if (!std::isfinite(scale) || scale <= 0) return false;
++                    int rot = PageRotation(pageNo);
++                    RectF bounds = engine->Transform(media, pageNo, scale, rot);
++                    if (!std::isfinite(bounds.x) || !std::isfinite(bounds.y)) return false;
++                    RenderPageArgs args(pageNo, scale, rot);
++                    Pixmap* pix = engine->RenderPage(args);
++                    if (!pix) return false;
++                    defer { FreePixmap(pix); };
++#if OS_WIN
++                    Pixmap* converted = nullptr;
++                    if (pix->format == PixmapFormat::Native) {
++                        converted = PixmapCopyAs32bppDIB(pix);
++                        if (!converted) return false;
++                    }
++                    defer { FreePixmap(converted); };
++                    Pixmap* image = converted ? converted : pix;
++#else
++                    Pixmap* image = pix;
++#endif
++                    int bpp = image->format == PixmapFormat::BGR8 ? 3 : 4;
++                    if ((image->format != PixmapFormat::BGR8 && image->format != PixmapFormat::BGRA8 &&
++                         image->format != PixmapFormat::RGBA8) || !image->data || image->width < 3 ||
++                        image->height < 3 || image->width > 1602 || image->height > 1602 ||
++                        image->stride < image->width * bpp) return false;
++                    {
++                        unsigned char* gray = (unsigned char*)malloc((size_t)image->width * image->height);
++                        if (!gray) return false;
++                        defer { free(gray); };
++                        for (int y = 0; y < image->height; ++y) {
++                            const unsigned char* row = image->data + (size_t)y * image->stride;
++                            for (int x = 0; x < image->width; ++x) {
++                                const unsigned char* px = row + x * bpp;
++                                int r = image->format == PixmapFormat::RGBA8 ? px[0] : px[2];
++                                int g = px[1];
++                                int b = image->format == PixmapFormat::RGBA8 ? px[2] : px[0];
++                                int v = (77 * r + 150 * g + 29 * b + 128) >> 8;
++                                if (bpp == 4 && image->hasAlpha) {
++                                    int a = px[3];
++                                    v = image->premultiplied ? std::min(255, v + 255 - a)
++                                                             : (v * a + 255 * (255 - a) + 127) / 255;
++                                }
++                                gray[(size_t)y * image->width + x] = (unsigned char)v;
++                            }
++                        }
++                        int l, t, r, b;
++                        if (!BrissCropDetect(gray, image->width, image->height, image->width, l, t, r, b))
++                            return false;
++                        // MuPDF rounds the transformed page bounds out to integer pixels.
++                        float ox = std::floor(bounds.x + 0.001f);
++                        float oy = std::floor(bounds.y + 0.001f);
++                        RectF pixels(ox + l, oy + t, (float)(r - l), (float)(b - t));
++                        RectF detected = engine->Transform(pixels, pageNo, scale, rot, true).Intersect(media);
++                        if (detected.IsEmpty() || detected.dx < 10 || detected.dy < 10) return false;
++                        cbox = detected;
++                        return true;
++                    }
++                };
++                detect();
++            }
+             if (cbox.IsEmpty() || cbox.dx < 10 || cbox.dy < 10) {
+                 cbox = PageMediaBox(pageNo);
+             }
++            // Hand back the pages already measured: their cached display lists
++            // pin the decoded images (~20 MB for a scanned page).
++            EngineMupdfTrimPageCaches(engine, pageNo);
+             pi->contentBox = cbox;
++            pi->contentBoxCalculated = true;
++            ULONGLONG pageMs = GetTickCount64() - pageStartedAt;
++            if (pageMs >= 50) {
++                tracelog::Event("trim: page %d of %d took %llu ms", pageNo, PageCount(),
++                                (unsigned long long)pageMs);
++            }
+             if (cbox != PageMediaBox(pageNo)) {
+                 nInPass++;
+                 anyTrimmed = true;
+             }
+         }
++        if (gTrimPending) {
++            break;
++        }
+         if (nInPass == 0) {
+             break;
+         }
+@@ -2519,6 +2793,12 @@
+         }
+         RelayoutKeepingView();
+     }
++    tracelog::Stage("idle");
++    ULONGLONG elapsed = GetTickCount64() - startedAt;
++    if (anyTrimmed || gTrimPending || elapsed >= 100) {
++        tracelog::Event("trim: pass done pages=%d trimmed=%d pending=%d ms=%llu", PageCount(), anyTrimmed ? 1 : 0,
++                        gTrimPending ? 1 : 0, (unsigned long long)elapsed);
++    }
+     return anyTrimmed;
+ }
+ 
+@@ -2792,6 +3072,15 @@
+ }
+ 
+ void DisplayModel::RenderVisibleParts() {
++    ULONGLONG renderStartedAt = GetTickCount64();
++    tracelog::Stage("render");
++    defer {
++        ULONGLONG ms = GetTickCount64() - renderStartedAt;
++        if (ms >= 150) {
++            tracelog::Event("render: %d pages visible, %llu ms", PageCount(), (unsigned long long)ms);
++        }
++        tracelog::Stage("idle");
++    };
+     int firstVisiblePage = 0;
+     int lastVisiblePage = 0;
+ 

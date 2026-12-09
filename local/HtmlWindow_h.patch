@@ -1,0 +1,11 @@
+--- /tmp/sumatra-work-20261209/sumatrapdf/src/gui/win/HtmlWindow.h	2026-11-06 21:32:22.000000000 +0800
++++ /cluster/home/it_stu107/for_antigravity/sumatrapdf-markdown-20261209/repo/local/HtmlWindow.h	2026-12-09 09:45:46.000000000 +0800
+@@ -36,6 +36,8 @@
+     // 'mdfindall' payload ("<gen> <total> <records>")
+     virtual void OnFindAllResult(Str) {}
+ 
++    virtual void OnJsNotify(Str, Str) {}
++
+     virtual ~HtmlWindowCallback() = default;
+ };
+ 

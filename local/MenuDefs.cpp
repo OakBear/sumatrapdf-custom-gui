@@ -333,6 +333,26 @@ MenuDef menuDefView[] = {
         CmdToggleBookmarks,
     },
     {
+        TrN("Markdown: Cycle Reader Theme"),
+        CmdMarkdownCycleTheme,
+    },
+    {
+        TrN("Markdown: Toggle Reading Width"),
+        CmdMarkdownToggleWidth,
+    },
+    {
+        TrN("Markdown: Toggle Preserve Line Breaks"),
+        CmdMarkdownToggleLineBreaks,
+    },
+    {
+        TrN("Markdown: Toggle Folder Book Mode"),
+        CmdMarkdownToggleFolderMode,
+    },
+    {
+        TrN("Markdown: Reload Document"),
+        CmdMarkdownReload,
+    },
+    {
         TrN("Sho&w Thumbnails"),
         CmdToggleThumbnails,
     },
@@ -620,20 +640,12 @@ MenuDef menuDefTabGroups[] = {
 
 MenuDef menuDefFavorites[] = {
     {
-        TrN("Add to favorites"),
+        TrN("Add Bookmark"),
         CmdFavoriteAdd,
     },
     {
-        TrN("Remove from favorites"),
+        TrN("Remove Bookmark"),
         CmdFavoriteDel,
-    },
-    {
-        TrN("Show Favorites"),
-        CmdFavoriteToggle,
-    },
-    {
-        TrN("Show Favorites in Tab"),
-        CmdFavoriteShowInTab,
     },
     {
         StrL(kMenuSeparator),
@@ -905,7 +917,7 @@ MenuDef menuDefMenubar[] = {
         (UINT_PTR)menuDefReadAloud,
     },
     {
-        TrN("F&avorites"),
+        TrN("&Bookmarks"),
         (UINT_PTR)menuDefFavorites,
     },
     {
@@ -1363,11 +1375,11 @@ MenuDef menuDefContextToc[] = {
     },
     // note: strings cannot be "" or else items are not there
     {
-        StrL("Add to favorites"),
+        StrL("Add Bookmark"),
         CmdFavoriteAdd,
     },
     {
-        StrL("Remove from favorites"),
+        StrL("Remove Bookmark"),
         CmdFavoriteDel,
     },
     {

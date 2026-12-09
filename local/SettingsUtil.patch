@@ -1,0 +1,39 @@
+--- /tmp/sumatra-work-20261209/sumatrapdf/src/base/SettingsUtil.cpp	2026-11-06 21:32:22.000000000 +0800
++++ /cluster/home/it_stu107/for_antigravity/sumatrapdf-markdown-20261209/repo/local/SettingsUtil.cpp	2026-12-09 10:58:28.000000000 +0800
+@@ -269,9 +269,13 @@
+             return true;
+         case SettingType::FloatArray:
+         case SettingType::IntArray: {
++            Vec<int>* vp = *(Vec<int>**)fieldPtr;
++            if (!vp) {
++                return field.value != 0;
++            }
+             FieldInfo info{};
+             info.type = field.type == SettingType::FloatArray ? SettingType::Float : SettingType::Int;
+-            Vec<int>& v = **(Vec<int>**)fieldPtr;
++            Vec<int>& v = *vp;
+             for (int i = 0; i < len(v); i++) {
+                 if (i > 0) {
+                     out.AppendChar(' ');
+@@ -283,7 +287,11 @@
+         }
+         case SettingType::ColorArray:
+         case SettingType::StringArray: {
+-            Str serialized = SerializeUtf8StringArray(*(Vec<Str>**)fieldPtr);
++            Vec<Str>* vp = *(Vec<Str>**)fieldPtr;
++            if (!vp) {
++                return field.value != 0;
++            }
++            Str serialized = SerializeUtf8StringArray(vp);
+             if (!NeedsEscaping(serialized)) {
+                 out.Append(serialized);
+             } else {
+@@ -291,7 +299,7 @@
+             }
+             str::Free(serialized);
+             // prevent empty arrays from being replaced with the defaults
+-            return len(**(Vec<Str>**)fieldPtr) > 0 || field.value != 0;
++            return len(*vp) > 0 || field.value != 0;
+         }
+         default:
+             ReportIf(true);

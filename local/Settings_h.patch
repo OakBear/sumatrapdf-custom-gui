@@ -1,6 +1,18 @@
---- a/src/Settings.h
-+++ b/src/Settings.h
-@@ -378,6 +378,8 @@
+--- /tmp/sumatra-work-20261209/sumatrapdf/src/Settings.h	2026-11-06 21:32:22.000000000 +0800
++++ /cluster/home/it_stu107/for_antigravity/sumatrapdf-markdown-20261209/repo/local/Settings.h	2026-12-09 11:33:20.000000000 +0800
+@@ -364,6 +364,11 @@
+     // part of every page that is shown, set with CmdTrimPagesToSelection;
+     // all zeros shows whole pages
+     RectF userCrop;
++    // per-page crops from the Briss whole-document analysis: 4 floats (x, y,
++    // dx, dy as fractions of that page) per page, in page order. Read back on
++    // open so the analysis only ever runs once; the PDF is never modified.
++    // Empty (null) until an analysis has been done for this document
++    Vec<float>* pageCrops;
+     // if true, the view can be panned past the page edges, so any part of
+     // a page can be brought to the center of the window
+     bool freePan;
+@@ -378,6 +383,8 @@
      // if true, scrolling reads a two-column page down its left column,
      // then its right one (View / Read Columns)
      bool readColumns;
@@ -9,12 +21,58 @@
  };
  
  // a subset of FileState required for restoring the state of a single
-@@ -1436,7 +1438,7 @@
+@@ -865,14 +872,33 @@
+ };
+ 
+ // customization options for Markdown UI. If UseFixedPageUI is true,
+-// MuPDF is used; otherwise WebView2 browser view is used when available
++// MuPDF is used; otherwise dedicated Markdown reader view is used when available
+ struct MarkdownUI {
+     // if true, use MuPDF (cmark-gfm) to render markdown; if false, use
+-    // WebView2 browser view when available
++    // dedicated Markdown WebView2 reader mode when available
+     bool useFixedPageUI;
+-    // if true, preserve source line breaks in the Markdown browser view;
++    // if true, preserve source line breaks in the Markdown reader view;
+     // false uses standard Markdown paragraph wrapping
+     bool preserveLineBreaks;
++    // if true, group sibling .md files in the folder as a multi-page book;
++    // false (default) opens each markdown file as a standalone document
++    bool folderBookMode;
++    // maximum content column width in CSS pixels (0 = full width)
++    int maxWidth;
++    // base font size in CSS pixels
++    int fontSize;
++    // line-height multiplier (e.g. 1.65)
++    float lineHeight;
++    // optional CSS font-family override; empty uses clean system/CJK defaults
++    Str fontName;
++    // reader color theme: "auto", "light", "dark", or "sepia"
++    Str theme;
++    // if true, parse leading YAML front matter into a collapsible metadata card
++    bool showFrontMatter;
++    // if true, protect and render $...$ and $$...$$ LaTeX math with KaTeX
++    bool enableMath;
++    // if true, reload modified markdown files in-place while preserving scroll
++    bool liveReload;
+ };
+ 
+ // customization options for HTML UI. If UseFixedPageUI is true, MuPDF
+@@ -1111,6 +1137,8 @@
+     // if true, all tabs are equally wide. If false, a tab is as wide as
+     // its file name needs, up to TabWidth
+     bool tabsEqualWidth;
++    // maximum previous PDFs shown by Alt+Y (0 disables the shortcut, maximum 100)
++    int recentPdfTabLimit;
+     // if both the favorites and the bookmarks part of the sidebar are
+     // visible, this is the height of the bookmarks (table of contents)
+     // part, in screen pixels
+@@ -1436,7 +1464,7 @@
  struct StructInfo;
  extern const StructInfo gFavoriteInfo;
  extern const StructInfo gFileEBookUIInfo;
 -extern const FieldInfo gFileStateFields[36];
-+extern const FieldInfo gFileStateFields[37];
++extern const FieldInfo gFileStateFields[38];
  extern StructInfo gFileStateInfo;
  extern const StructInfo gTabStateInfo;
  extern const StructInfo gSessionDataInfo;

@@ -1,5 +1,5 @@
---- a/src/shared/Commands.cpp
-+++ b/src/shared/Commands.cpp
+--- /tmp/sumatra-work-20261209/sumatrapdf/src/shared/Commands.cpp	2026-11-06 21:32:22.000000000 +0800
++++ /cluster/home/it_stu107/for_antigravity/sumatrapdf-markdown-20261209/repo/local/Commands.cpp	2026-12-09 09:43:13.000000000 +0800
 @@ -146,9 +146,9 @@
      {CmdHelpVisitWebsite, "CmdHelpVisitWebsite\0", StrL("Help: SumatraPDF Website")},
      {CmdHelpAbout, "CmdHelpAbout\0", StrL("Help: About SumatraPDF...")},
@@ -43,7 +43,15 @@
      {CmdZoomFitHeight, "CmdZoomFitHeight\0", StrL("Zoom: Fit Height")},
      {CmdDeleteFileAndOpenNext, "CmdDeleteFileAndOpenNext\0", StrL("Delete File And Open Next")},
      {CmdShowGeneratedHTML, "CmdShowGeneratedHTML\0", StrL("Show Generated HTML")},
-@@ -326,7 +326,7 @@
+@@ -316,6 +316,7 @@
+     {CmdSearchGoogleLensImage, "CmdSearchGoogleLensImage\0", StrL("Search Image with Google Lens")},
+     {CmdSaveSelectionAsImage, "CmdSaveSelectionAsImage\0", StrL("Save As Image...")},
+     {CmdToggleTrimEmptyMargins, "CmdToggleTrimEmptyMargins\0", StrL("Toggle Trim Empty Margins")},
++    {CmdTogglePageCrops, "CmdTogglePageCrops\0", StrL("Original Pages / Cropped Pages")},
+     {CmdCopyLocationToClipboard, "CmdCopyLocationToClipboard\0", StrL("Copy Location To Clipboard")},
+     {CmdToggleAutomaticallyScroll, "CmdToggleAutomaticallyScroll\0", StrL("Automatically Scroll")},
+     {CmdAutomaticallyScrollFaster, "CmdAutomaticallyScrollFaster\0", StrL("Automatically Scroll Faster")},
+@@ -326,7 +327,7 @@
      {CmdToggleFreePan, "CmdToggleFreePan\0", StrL("Toggle Free Pan")},
      {CmdNone, "CmdNone\0", StrL("Do nothing")},
      {CmdFileHistory, "CmdFileHistory\0", StrL("Open Recent File")},
@@ -52,3 +60,23 @@
      {CmdReadAloudFromCursorPosition, "CmdReadAloudFromCursorPosition\0", StrL("Start Reading From Cursor Position")},
      {CmdToggleGrayscale, "CmdToggleGrayscale\0", StrL("Toggle Grayscale")},
      {CmdPrintSelection, "CmdPrintSelection\0", StrL("Print Selection...")},
+@@ -369,12 +370,19 @@
+     {CmdToggleMirror, "CmdToggleMirror\0", StrL("Mirror Pages")},
+     {CmdTrimPagesToSelection, "CmdTrimPagesToSelection\0", StrL("Trim Pages To Selection")},
+     {CmdShowWholePages, "CmdShowWholePages\0", StrL("Show Whole Pages")},
++    // local addition: opens the interactive crop adjustment window (local/CropDialog.h)
++    {9001, "CmdAdjustCrop\0", StrL("Adjust Crop...")},
+     {CmdMeasure, "CmdMeasure\0", StrL("Measure")},
+     {CmdReplaceImage, "CmdReplaceImage\0", StrL("Replace Image...")},
+     {CmdEditImageExternally, "CmdEditImageExternally\0", StrL("Edit Image in Another App")},
+     {CmdToggleReadColumns, "CmdToggleReadColumns\0", StrL("Read Columns")},
+     {CmdToggleColumnsWholePage, "CmdToggleColumnsWholePage\0", StrL("Read Columns: Show Whole Page")},
+     {CmdDebugShowDownloadedFonts, "CmdDebugShowDownloadedFonts\0", StrL("Debug: Show Downloaded Fonts")},
++    {CmdMarkdownToggleFolderMode, "CmdMarkdownToggleFolderMode\0", StrL("Markdown: Toggle Folder Book Mode")},
++    {CmdMarkdownCycleTheme, "CmdMarkdownCycleTheme\0", StrL("Markdown: Cycle Reader Theme")},
++    {CmdMarkdownToggleWidth, "CmdMarkdownToggleWidth\0", StrL("Markdown: Toggle Reading Width")},
++    {CmdMarkdownToggleLineBreaks, "CmdMarkdownToggleLineBreaks\0", StrL("Markdown: Toggle Preserve Line Breaks")},
++    {CmdMarkdownReload, "CmdMarkdownReload\0", StrL("Markdown: Reload Document")},
+ };
+ const int gCommandsCount = dimofi(gCommands);
+ 

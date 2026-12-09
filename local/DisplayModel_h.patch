@@ -1,0 +1,17 @@
+--- /tmp/sumatra-work-20261209/sumatrapdf/src/shared/DisplayModel.h	2026-11-06 21:32:22.000000000 +0800
++++ /cluster/home/it_stu107/for_antigravity/sumatrapdf-markdown-20261209/repo/local/DisplayModel.h	2026-12-09 09:42:58.000000000 +0800
+@@ -281,6 +281,14 @@
+     void SetMirror(bool enable);
+     bool GetMirror() const;
+     void SetPageAdjust(int brightness, int contrast);
++    Vec<float> savedPageCrops;
++    bool pageCropsOn = false;
++    bool pendingPageCropsApply = false;
++    Vec<RectF> GetPageCropFractions() const;
++    void ApplyPageCropFractions(const Vec<RectF>& fractions);
++    Vec<RectF> GetSavedPageCropFractions() const;
++    void ApplySavedPageCropsQueued();
++    void ClearPageCrops();
+     Size PanSlack() const;
+     bool EnsureTrimEmptyMarginsForVisiblePages();
+     void RelayoutForTrim();

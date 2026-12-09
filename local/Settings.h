@@ -872,14 +872,33 @@ struct ReadingBar {
 };
 
 // customization options for Markdown UI. If UseFixedPageUI is true,
-// MuPDF is used; otherwise WebView2 browser view is used when available
+// MuPDF is used; otherwise dedicated Markdown reader view is used when available
 struct MarkdownUI {
     // if true, use MuPDF (cmark-gfm) to render markdown; if false, use
-    // WebView2 browser view when available
+    // dedicated Markdown WebView2 reader mode when available
     bool useFixedPageUI;
-    // if true, preserve source line breaks in the Markdown browser view;
+    // if true, preserve source line breaks in the Markdown reader view;
     // false uses standard Markdown paragraph wrapping
     bool preserveLineBreaks;
+    // if true, group sibling .md files in the folder as a multi-page book;
+    // false (default) opens each markdown file as a standalone document
+    bool folderBookMode;
+    // maximum content column width in CSS pixels (0 = full width)
+    int maxWidth;
+    // base font size in CSS pixels
+    int fontSize;
+    // line-height multiplier (e.g. 1.65)
+    float lineHeight;
+    // optional CSS font-family override; empty uses clean system/CJK defaults
+    Str fontName;
+    // reader color theme: "auto", "light", "dark", or "sepia"
+    Str theme;
+    // if true, parse leading YAML front matter into a collapsible metadata card
+    bool showFrontMatter;
+    // if true, protect and render $...$ and $$...$$ LaTeX math with KaTeX
+    bool enableMath;
+    // if true, reload modified markdown files in-place while preserving scroll
+    bool liveReload;
 };
 
 // customization options for HTML UI. If UseFixedPageUI is true, MuPDF
@@ -1118,6 +1137,8 @@ struct Settings {
     // if true, all tabs are equally wide. If false, a tab is as wide as
     // its file name needs, up to TabWidth
     bool tabsEqualWidth;
+    // maximum previous PDFs shown by Alt+Y (0 disables the shortcut, maximum 100)
+    int recentPdfTabLimit;
     // if both the favorites and the bookmarks part of the sidebar are
     // visible, this is the height of the bookmarks (table of contents)
     // part, in screen pixels
