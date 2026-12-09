@@ -1737,16 +1737,25 @@ static bool IsRecentTabMarkdown(WindowTab* tab) {
     return str::EqI(ext, StrL(".md")) || str::EqI(ext, StrL(".markdown"));
 }
 
+// a .pptx is converted into a fixed-layout PDF, so it joins the PDF history
+static bool IsPptxTabPath(Str path) {
+    if (len(path) == 0) {
+        return false;
+    }
+    TempStr ext = path::GetExtTemp(path);
+    return str::EqI(ext, StrL(".pptx"));
+}
+
 static bool IsRecentTabPdf(WindowTab* tab) {
     if (!tab) {
         return false;
     }
     EngineBase* engine = tab->GetEngine();
-    if (engine) {
-        return EngineMupdfIsPdf(engine);
+    if (engine && EngineMupdfIsPdf(engine)) {
+        return true;
     }
     return tab->tabState && tab->loadState != WindowTab::LoadState::Error &&
-           GuessFileTypeFromName(tab->filePath, true) == FileType::PDF;
+           (GuessFileTypeFromName(tab->filePath, true) == FileType::PDF || IsPptxTabPath(tab->filePath));
 }
 
 // Alt+Y goes back through the documents of one class only: an open PDF plus a

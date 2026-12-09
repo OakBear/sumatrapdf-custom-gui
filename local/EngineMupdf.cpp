@@ -49,6 +49,7 @@ extern "C" {
 #include "EbookDoc.h"
 #include "Settings.h"
 #include "EngineMupdf.h"
+#include "PptxToPdf.h"
 
 // A5
 static float layoutA5DxPt = 420.F;
@@ -10332,6 +10333,25 @@ EngineBase* CreateEngineMupdfFromFile(Str path, FileType kind, int displayDPI, P
     if (len(path) == 0) {
         return nullptr;
     }
+    if (kind == FileType::Pptx) {
+        // fixed layout: render the slides into a PDF and read that, so the
+        // presentation behaves like a PDF (one page per slide). Falls back to
+        // MuPDF's linearized office handler when the conversion fails.
+        TempStr tmpPdf = GetTempFilePathTemp(StrL("sumatra-pptx-"));
+        if (tmpPdf) {
+            bool ok = pptxfix::ConvertToPdfFile(path, Str(tmpPdf));
+            if (ok) {
+                EngineBase* conv = CreateEngineMupdfFromFile(Str(tmpPdf), FileType::PDF, displayDPI, pwdUI);
+                if (conv) {
+                    // the tab, the recents list and the settings key off the
+                    // original path, not the temporary PDF
+                    conv->SetFilePath(path);
+                    return conv;
+                }
+            }
+            file::Delete(Str(tmpPdf));
+        }
+    }
     if (kind == FileType::Fb2z) {
         AutoDelete archive = OpenArchiveFromFile(path, /*eagerLoad=*/true, gArchiveProgressCb);
         if (!archive) {
@@ -10375,7 +10395,33 @@ EngineBase* CreateEngineMupdfFromFile(Str path, FileType kind, int displayDPI, P
     return engine;
 }
 
+// a .pptx we can hand to the fixed-layout renderer: zip whose central
+// directory names the presentation part
+static bool LooksLikePptxData(Str data, Str nameHint) {
+    if (data.len < 4 || data.s[0] != 'P' || data.s[1] != 'K') return false;
+    static const char kPart[] = "ppt/presentation.xml";
+    const int kPartLen = (int)sizeof(kPart) - 1;
+    for (int i = 0; i + kPartLen <= data.len; i++) {
+        if (data.s[i] == 'p' && memcmp(data.s + i, kPart, (size_t)kPartLen) == 0) return true;
+    }
+    (void)nameHint;
+    return false;
+}
+
 EngineBase* CreateEngineMupdfFromData(Str data, Str nameHint, PasswordUI* pwdUI) {
+    if (LooksLikePptxData(data, nameHint)) {
+        // the slides are rendered into a PDF; keep the original name so the tab,
+        // the recents list and the settings keep pointing at the .pptx
+        TempStr srcPath = GetTempFilePathTemp(StrL("sumatra-pptx-src-"));
+        if (srcPath && file::WriteFile(Str(srcPath), data)) {
+            EngineBase* conv = CreateEngineMupdfFromFile(Str(srcPath), FileType::Pptx, 96, pwdUI);
+            file::Delete(Str(srcPath));
+            if (conv) {
+                if (len(nameHint) > 0) conv->SetFilePath(nameHint);
+                return conv;
+            }
+        }
+    }
     EngineMupdf* engine = new EngineMupdf();
     fz_stream* stm = FzStreamFromData(engine->Ctx(), (u8*)data.s, data.len);
     if (!engine->LoadFromStream(stm, nameHint, pwdUI) || !engine->FinishLoading()) {

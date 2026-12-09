@@ -1,5 +1,5 @@
---- /tmp/sumatra-work-20261209/sumatrapdf/src/CommandPalette.cpp	2026-11-06 21:32:22.000000000 +0800
-+++ local/CommandPalette.cpp	2026-12-09 15:32:07.000000000 +0800
+--- /tmp/sumatra-work-20261209/sumatrapdf/src/CommandPalette.cpp
++++ /cluster/home/it_stu107/for_antigravity/sumatrapdf-markdown-20261209/repo/local/CommandPalette.cpp
 @@ -25,6 +25,7 @@
  #include "DocController.h"
  #include "EngineBase.h"
@@ -264,7 +264,7 @@
  void CommandPaletteUpdateTheme() {
      CommandPaletteWnd* wnd = gCommandPaletteWnd;
      if (!wnd || !wnd->hwnd) {
-@@ -1616,6 +1721,74 @@
+@@ -1616,6 +1721,83 @@
          }
      }
  }
@@ -284,16 +284,25 @@
 +    return str::EqI(ext, StrL(".md")) || str::EqI(ext, StrL(".markdown"));
 +}
 +
++// a .pptx is converted into a fixed-layout PDF, so it joins the PDF history
++static bool IsPptxTabPath(Str path) {
++    if (len(path) == 0) {
++        return false;
++    }
++    TempStr ext = path::GetExtTemp(path);
++    return str::EqI(ext, StrL(".pptx"));
++}
++
 +static bool IsRecentTabPdf(WindowTab* tab) {
 +    if (!tab) {
 +        return false;
 +    }
 +    EngineBase* engine = tab->GetEngine();
-+    if (engine) {
-+        return EngineMupdfIsPdf(engine);
++    if (engine && EngineMupdfIsPdf(engine)) {
++        return true;
 +    }
 +    return tab->tabState && tab->loadState != WindowTab::LoadState::Error &&
-+           GuessFileTypeFromName(tab->filePath, true) == FileType::PDF;
++           (GuessFileTypeFromName(tab->filePath, true) == FileType::PDF || IsPptxTabPath(tab->filePath));
 +}
 +
 +// Alt+Y goes back through the documents of one class only: an open PDF plus a

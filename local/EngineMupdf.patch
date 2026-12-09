@@ -1,6 +1,14 @@
---- a/src/shared/EngineMupdf.cpp
-+++ b/src/shared/EngineMupdf.cpp
-@@ -3530,7 +3530,10 @@
+--- /tmp/sumatra-work-20261209/sumatrapdf/src/shared/EngineMupdf.cpp
++++ /cluster/home/it_stu107/for_antigravity/sumatrapdf-markdown-20261209/repo/local/EngineMupdf.cpp
+@@ -49,6 +49,7 @@
+ #include "EbookDoc.h"
+ #include "Settings.h"
+ #include "EngineMupdf.h"
++#include "PptxToPdf.h"
+ 
+ // A5
+ static float layoutA5DxPt = 420.F;
+@@ -3530,7 +3531,10 @@
      fz_locks_ctx.user = this;
      fz_locks_ctx.lock = fz_lock_context_cs;
      fz_locks_ctx.unlock = fz_unlock_context_cs;
@@ -12,3 +20,97 @@
      if (!_ctx) {
          // can happen when out of memory. Load() will fail
          log(StrL("EngineMupdf: fz_new_context() failed\n"));
+@@ -3733,6 +3737,33 @@
+     });
+ }
+ 
++// A cached page display list pins the page's decoded images: the image store
++// can't evict an entry while a list still references it, so walking a whole
++// document -- auto-crop measures every page, thumbnails and search touch many --
++// grew the process by ~20 MB per scanned page (5 GB and climbing on a 660-page
++// book of 3700 pt pages). Dropping the lists we are done with returns their
++// images to the store's 64 MB budget. keepPageNo stays cached: it's the page
++// being measured or shown, so a repaint doesn't rebuild it.
++void EngineMupdfTrimPageCaches(EngineBase* engine, int keepPageNo) {
++    EngineMupdf* e = AsEngineMupdf(engine);
++    if (!e) {
++        return;
++    }
++    auto* ctx = e->Ctx();
++    // Lock order pagesLock -> renderLock, as in EngineMupdfApplyRedactions.
++    ScopedRecursiveMutex pagesScope(&e->pagesLock);
++    ScopedMutex renderScope(&e->renderLock);
++    ForEachPageInfo(e, [ctx, keepPageNo](FzPageInfo* pi) {
++        if (pi->pageNo == keepPageNo) {
++            return;
++        }
++        if (pi->displayList) {
++            fz_drop_display_list(ctx, pi->displayList);
++            pi->displayList = nullptr;
++        }
++    });
++}
++
+ class PasswordCloner : public PasswordUI {
+     u8* cryptKey = nullptr;
+ 
+@@ -10302,6 +10333,25 @@
+     if (len(path) == 0) {
+         return nullptr;
+     }
++    if (kind == FileType::Pptx) {
++        // fixed layout: render the slides into a PDF and read that, so the
++        // presentation behaves like a PDF (one page per slide). Falls back to
++        // MuPDF's linearized office handler when the conversion fails.
++        TempStr tmpPdf = GetTempFilePathTemp(StrL("sumatra-pptx-"));
++        if (tmpPdf) {
++            bool ok = pptxfix::ConvertToPdfFile(path, Str(tmpPdf));
++            if (ok) {
++                EngineBase* conv = CreateEngineMupdfFromFile(Str(tmpPdf), FileType::PDF, displayDPI, pwdUI);
++                if (conv) {
++                    // the tab, the recents list and the settings key off the
++                    // original path, not the temporary PDF
++                    conv->SetFilePath(path);
++                    return conv;
++                }
++            }
++            file::Delete(Str(tmpPdf));
++        }
++    }
+     if (kind == FileType::Fb2z) {
+         AutoDelete archive = OpenArchiveFromFile(path, /*eagerLoad=*/true, gArchiveProgressCb);
+         if (!archive) {
+@@ -10345,7 +10395,33 @@
+     return engine;
+ }
+ 
++// a .pptx we can hand to the fixed-layout renderer: zip whose central
++// directory names the presentation part
++static bool LooksLikePptxData(Str data, Str nameHint) {
++    if (data.len < 4 || data.s[0] != 'P' || data.s[1] != 'K') return false;
++    static const char kPart[] = "ppt/presentation.xml";
++    const int kPartLen = (int)sizeof(kPart) - 1;
++    for (int i = 0; i + kPartLen <= data.len; i++) {
++        if (data.s[i] == 'p' && memcmp(data.s + i, kPart, (size_t)kPartLen) == 0) return true;
++    }
++    (void)nameHint;
++    return false;
++}
++
+ EngineBase* CreateEngineMupdfFromData(Str data, Str nameHint, PasswordUI* pwdUI) {
++    if (LooksLikePptxData(data, nameHint)) {
++        // the slides are rendered into a PDF; keep the original name so the tab,
++        // the recents list and the settings keep pointing at the .pptx
++        TempStr srcPath = GetTempFilePathTemp(StrL("sumatra-pptx-src-"));
++        if (srcPath && file::WriteFile(Str(srcPath), data)) {
++            EngineBase* conv = CreateEngineMupdfFromFile(Str(srcPath), FileType::Pptx, 96, pwdUI);
++            file::Delete(Str(srcPath));
++            if (conv) {
++                if (len(nameHint) > 0) conv->SetFilePath(nameHint);
++                return conv;
++            }
++        }
++    }
+     EngineMupdf* engine = new EngineMupdf();
+     fz_stream* stm = FzStreamFromData(engine->Ctx(), (u8*)data.s, data.len);
+     if (!engine->LoadFromStream(stm, nameHint, pwdUI) || !engine->FinishLoading()) {

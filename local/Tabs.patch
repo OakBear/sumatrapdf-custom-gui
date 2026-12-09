@@ -1,5 +1,5 @@
---- /tmp/sumatra-work-20261209/sumatrapdf/src/Tabs.cpp	2026-11-06 21:32:22.000000000 +0800
-+++ /cluster/home/it_stu107/for_antigravity/sumatrapdf-markdown-20261209/repo/local/Tabs.cpp	2026-12-09 11:34:29.000000000 +0800
+--- /tmp/sumatra-work-20261209/sumatrapdf/src/Tabs.cpp
++++ /cluster/home/it_stu107/for_antigravity/sumatrapdf-markdown-20261209/repo/local/Tabs.cpp
 @@ -33,6 +33,7 @@
  #include "ReadingBar.h"
  #include "SelectionToolbar.h"
@@ -8,7 +8,7 @@
  #include "TableOfContents.h"
  #include "FileHistory.h"
  #include "Theme.h"
-@@ -50,6 +51,29 @@
+@@ -50,6 +51,46 @@
      tab->win->tabsCtrl->SetPageText(idx, TabPageSuffixTemp(tab));
  }
  
@@ -27,18 +27,35 @@
 +    return false;
 +}
 +
++// .pptx is rendered into a PDF (see PptxToPdf.h), so it belongs to the PDF
++// column even before the engine loads or when it fell back to the flowing
++// office renderer; the extension is the only stable hint we have, because
++// office types are never guessed from a name
++static bool IsPptxPath(Str path) {
++    if (len(path) == 0) {
++        return false;
++    }
++    TempStr ext = path::GetExtTemp(path);
++    return str::EqI(ext, StrL(".pptx"));
++}
++
 +static bool IsWindowTabPdf(WindowTab* tab) {
++    if (!tab) {
++        return false;
++    }
 +    if (tab->ctrl) {
 +        DisplayModel* dm = tab->AsFixed();
-+        return dm && EngineMupdfIsPdf(dm->GetEngine());
++        if (dm && EngineMupdfIsPdf(dm->GetEngine())) {
++            return true;
++        }
 +    }
-+    return GuessFileTypeFromName(tab->filePath, true) == FileType::PDF;
++    return GuessFileTypeFromName(tab->filePath, true) == FileType::PDF || IsPptxPath(tab->filePath);
 +}
 +
  static void UpdateTabTitle(WindowTab* tab) {
      if (!tab) {
          return;
-@@ -64,10 +88,19 @@
+@@ -64,10 +105,19 @@
      TempStr tooltip = MakeTabTooltipTemp(tab->filePath, dirty);
      // a "+" Home tab a document was opened in is sized like the other documents
      TabInfo* ti = win->tabsCtrl->GetTab(idx);
@@ -58,7 +75,7 @@
      UpdateTabPageText(tab);
  }
  
-@@ -145,6 +178,8 @@
+@@ -145,6 +195,8 @@
      // ask before removing: afterwards CurrentTab() follows the strip's new
      // selection unless currentTabTemp happens to be set
      bool closedCurrentTab = IsCurrentTab(win, tab);
@@ -67,7 +84,7 @@
      WindowTab* tab2 = win->tabsCtrl->RemoveTab<WindowTab*>(idx);
      ReportIf(tab != tab2);
      if (closedCurrentTab) {
-@@ -180,10 +215,29 @@
+@@ -180,10 +232,29 @@
      tab = win->CurrentTab();
      LoadModelIntoTab(tab);
  #else
@@ -100,7 +117,7 @@
      win->tabsCtrl->SetSelected(newIdx);
      tab = win->CurrentTab();
      // seen in crash report that tab was WindowTab::Type::None
-@@ -509,6 +563,46 @@
+@@ -509,6 +580,46 @@
      MaybeMigrateTab(tab, releaseWnd, ev->releasePoint);
  }
  
@@ -147,7 +164,7 @@
  void CreateTabbar(MainWindow* win) {
      if (win->frameDpi > 0) {
          DpiSet(win->frameDpi, win->frameDpi);
-@@ -528,6 +622,7 @@
+@@ -528,6 +639,7 @@
      tabsCtrl->onSelectionChanged = MkFunc1(MainWindowTabSelectionChanged, win);
      tabsCtrl->onContextMenu = MkFunc1(TabsContextMenu, tabsCtrl);
      tabsCtrl->onTabMigration = MkFunc1(MainWindowTabMigration, win);
@@ -155,7 +172,7 @@
      tabsCtrl->onPlusClick = MkFunc0<MainWindow>(OnTabsPlusClick, win);
      tabsCtrl->Create(args);
      win->tabsCtrl = tabsCtrl;
-@@ -692,6 +787,8 @@
+@@ -692,6 +804,8 @@
      newTab->tooltip = str::Dup(MakeTabTooltipTemp(tab->filePath, false));
      newTab->userData = (UINT_PTR)tab;
      newTab->tabColor = tab->tabColor;

@@ -66,12 +66,29 @@ static bool IsWindowTabMarkdown(WindowTab* tab) {
     return false;
 }
 
+// .pptx is rendered into a PDF (see PptxToPdf.h), so it belongs to the PDF
+// column even before the engine loads or when it fell back to the flowing
+// office renderer; the extension is the only stable hint we have, because
+// office types are never guessed from a name
+static bool IsPptxPath(Str path) {
+    if (len(path) == 0) {
+        return false;
+    }
+    TempStr ext = path::GetExtTemp(path);
+    return str::EqI(ext, StrL(".pptx"));
+}
+
 static bool IsWindowTabPdf(WindowTab* tab) {
+    if (!tab) {
+        return false;
+    }
     if (tab->ctrl) {
         DisplayModel* dm = tab->AsFixed();
-        return dm && EngineMupdfIsPdf(dm->GetEngine());
+        if (dm && EngineMupdfIsPdf(dm->GetEngine())) {
+            return true;
+        }
     }
-    return GuessFileTypeFromName(tab->filePath, true) == FileType::PDF;
+    return GuessFileTypeFromName(tab->filePath, true) == FileType::PDF || IsPptxPath(tab->filePath);
 }
 
 static void UpdateTabTitle(WindowTab* tab) {

@@ -222,6 +222,23 @@ Briss 的做法不是「量第一页，套到所有页」，而是**量全篇 �
 
 未做：历史仍是**每窗口一份**，不是跨窗口的全局历史；深度沿用 `RecentPdfTabLimit`，没有给两类各配独立设置；Wine 缺字体，Markdown 页面本身在该环境显示不出文字，但不影响列表内容与切换行为。
 
+### 3.12 PPTX 固定版式阅读（local/PptxToPdf.h，M0）
+
+**目标**：`.pptx` 按「一张幻灯片 = 一页」的固定版式阅读，保留原来的位置、配色、字号与图片；文字必须可选、可搜、可复制，而不是 MuPDF `office.c` 那种把整份演示压成一页的纯文本流。
+
+| 项 | 内容 |
+| --- | --- |
+| 现状（上游） | `ext/mupdf/source/html/office.c` 把 docx/xlsx/pptx 线性化成流式 HTML：无图片、无表格、无版式，pptx 只出 1 页 |
+| 方案 | 自己解析 OPC（zip）包，用 MuPDF 的 PDF 写接口重建一页一页的 PDF，再把 PDF 交给现有引擎；tab、最近文档、书签、打印、放映全部沿用 PDF 路径 |
+| 实现 | 新增 `local/PptxToPdf.h`（头文件，被 `local/EngineMupdf.cpp` `#include`，不改 Premake 文件表）；`CreateEngineMupdfFromFile` 与 `CreateEngineMupdfFromData` 在 `kind == FileType::Pptx` 时先转 PDF 再按 PDF 打开，随后 `SetFilePath(原始 .pptx)`，使标题/历史/设置仍指向原文件 |
+| M0 覆盖 | 页面尺寸与页序（`p:sldSz`、`sldIdLst` + `presentation.xml.rels`）、纯色背景（slide → layout → master 继承）、`p:sp`/`p:pic`/`p:grpSp`/`p:cxnSp`、prstGeom 的 rect/roundRect/ellipse/line（其余按矩形）、纯色填充、两段渐变（首尾均值近似）、描边、文本框（字号/粗斜体/下划线/颜色/主题字体、段内多 run、对齐、项目符号、内边距、垂直锚点、normAutofit 缩放）、占位符坐标从 layout/master 继承、图片 `srcRect` 裁切、组合变换 |
+| 字体 | 系统字体优先（`fz_load_system_font`，fallback 链 Arial/Helvetica/DejaVu/Noto/YaHei），逐字符 CJK 回退；`SUMATRA_PPTX_FONT=<字体文件>` 可强制统一字体（无字体服务环境与测试用），按单键缓存避免重复解析大字体 |
+| 输出 | `pdf_page_write` + `pdf_add_page` 建页，`pdf_subset_fonts` 做子集化，序列化到内存后由宿主 `file::WriteFile` 落盘（MuPDF 自己的文件输出在本环境打不开部分 Windows 临时路径）|
+| 失败策略 | 逐图元隔离：单个形状/图片出错只跳过它；整体失败（读不出包、0 页）回退到上游的线性化文本渲染，不阻断打开 |
+| 归类 | `.pptx` 归入 PDF 栏：`local/Tabs.cpp` 的 `IsWindowTabPdf` 与 `local/CommandPalette.cpp` 的 `IsRecentTabPdf` 把 `.pptx` 也视作 PDF（转换后引擎本身就是 PDF），竖排标签列表与 Alt+Y 的 PDF 历史都包含演示文稿 |
+| 验证 | 自制 16:9 三页 `office-reader/deck.pptx`（主题色 + 母版/版式继承 + 项目符号 + 圆角矩形/椭圆 + PNG）：GUI 显示 3 页、页宽高比正确、CJK 与主题色正确、`Ctrl+A` 整篇高亮、`Ctrl+C` 文本入剪贴板；另用 `sample.pptx`（显式坐标）回归 |
+| 已知限制 | 图表/SmartArt/表格（`p:graphicFrame`）、动画与切换、阴影/发光、旋转翻转、图片重上色、`bgRef` 主题背景填充均未实现；渐变只取平均色；字体整份嵌入（TTC/CJK 字体会让输出偏大，真机系统字体通常只有几百 KB）；临时 PDF 落在 `%TEMP%`，未做磁盘缓存与清理；演示文稿视为只读，转换结果永不写回 `.pptx` |
+
 ## 4. 会话恢复时序
 
 ```text
