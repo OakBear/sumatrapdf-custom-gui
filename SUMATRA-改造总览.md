@@ -199,6 +199,48 @@ Briss 的做法不是「量第一页，套到所有页」，而是**量全篇 �
 | 证据（观察）| 12 页 / 3 种尺寸样本：分组 3 组；第 1 组上边距 11 pt（因第 3 页有页眉，组框抬到页眉处，页眉完整保留）；第 7 页（500×700）与第 11 页（横版）各用自己组框；9 页错位样本（内容在页面上偏移 ±20 pt，最大内容 420×610）：组框 422×612，第 1 页裁剪左边距 57、第 3 页 78，差值正好等于两页内容的偏移量 |
 | 未做 | 不写回 PDF 的 CropBox；逐页裁剪只在会话内，重开文件要再点一次「分析全篇」；不做缩放（要把每页内容缩到同一尺寸，需要「源矩形 ≠ 目标矩形」的排版能力，属另一层改造）；不做倾斜校正；「只裁上下」是把整页宽保留、只收上下，若原页上下边缘本身有墨（印刷出血、扫描阴影贴边），那就裁不动——这本书正是这样：右侧扫描图从 y=0 一直到底，上下没有可裁的空白，实测 7 个样本页上/下边距都是 0 pt |
 
+### 3.11 Alt+Y 最近文档：PDF 与 Markdown 默认各自回溯 16 项
+
+`Alt+Y`（按住 Alt 连按 Y 正向、`Alt+Shift+Y` 反向，松开 Alt 落到选中项、Esc 取消）在命令面板里打开「最近文档」列表。列表**按当前标签页的文档类别分开**：PDF 和 PPTX 共用一组，Markdown 单独一组。
+
+| 环节 | 实现 |
+| --- | --- |
+| 类别判定 | 当前标签是 Markdown（`MarkdownModel` 且非 HTML 输出）→ Markdown 列表，否则按 PDF 列表（Home、图片等非 PDF/Markdown 标签退回 PDF 列表，保持原行为）|
+| 深度 | 复用既有设置 `RecentPdfTabLimit`（默认 16；0 关闭该快捷键，上限 100），两类共用一个深度值 |
+| 独立性 | 按类别筛选本地历史，按 `LastOpenedUtc` 倒序排列，排除当前文件和重复路径。优先切换到已打开的标签，也可重新打开已关闭的文件。不足时用当前窗口同类别的标签补齐。|
+| 标题 | 列表标题随类别变化：`Recent PDFs` / `Recent Markdown` |
+| 代码 | `local/CommandPalette.cpp`：`CollectRecentPdfTabs` → `CollectRecentDocTabs`，新增 `IsRecentTabPdf` / `IsRecentTabMarkdown` 两个判定；补丁 `local/CommandPalette.patch` |
+
+验证（Wine 6.0.2 + Xvfb，`-appdata` 隔离目录，窗口 1400×1000）：
+
+| 场景 | 结果 |
+| --- | --- |
+| 9 个 PDF 标签，当前 pdf-9 按 Alt+Y | 标题 `Recent PDFs`，列出 pdf-8 … pdf-1，计数 8 |
+| 9 个 Markdown 标签，当前 md-9 按 Alt+Y | 标题 `Recent Markdown`，列出 md-8 … md-1，计数 8 |
+| 5 PDF + 5 Markdown 交错打开，当前 md-5 | 只列 md-4 … md-1（4 项），无 PDF |
+| 同窗口切到 PDF 标签再按 Alt+Y | 只列 pdf-5 … pdf-1（5 项），无 `.md` |
+
+关闭 `RememberOpenedFiles` 时，Alt+Y 仅使用当前窗口的标签记录。
+
+### 3.12 PPTX 固定版式阅读（local/PptxToPdf.h，M0）
+
+**目标**：`.pptx` 按「一张幻灯片 = 一页」的固定版式阅读，保留原来的位置、配色、字号与图片；文字必须可选、可搜、可复制，而不是 MuPDF `office.c` 那种把整份演示压成一页的纯文本流。
+
+| 项 | 内容 |
+| --- | --- |
+| 现状（上游） | `ext/mupdf/source/html/office.c` 把 docx/xlsx/pptx 线性化成流式 HTML：无图片、无表格、无版式，pptx 只出 1 页 |
+| 方案 | 自己解析 OPC（zip）包，用 MuPDF 的 PDF 写接口重建一页一页的 PDF，再把 PDF 交给现有引擎；tab、最近文档、书签、打印、放映全部沿用 PDF 路径 |
+| 实现 | 新增 `local/PptxToPdf.h`（头文件，被 `local/EngineMupdf.cpp` `#include`，不改 Premake 文件表）；`CreateEngineMupdfFromFile` 与 `CreateEngineMupdfFromData` 在 `kind == FileType::Pptx` 时先转 PDF 再按 PDF 打开，随后 `SetFilePath(原始 .pptx)`，使标题/历史/设置仍指向原文件 |
+| 版式 | 页面尺寸与页序（`p:sldSz`、`sldIdLst` + `presentation.xml.rels`）；背景 slide → layout → master 继承，支持 `p:bgPr` 纯色/渐变（取首尾均值）、`p:bgRef`（主题 `bgFillStyleLst` + 引用色的 lumMod/tint/shade 变换）、整页图片背景（`p:bgPr/a:blipFill`）；母版与版式的**非占位符装饰形状**画在幻灯片之下，`showMasterSp="0"` 可关闭 |
+| 形状 | `p:sp`/`p:pic`/`p:grpSp`/`p:cxnSp`/`p:graphicFrame`；prstGeom 的 rect/roundRect/ellipse/line（其余按矩形）；纯色填充、两段渐变（均值近似）、描边、alpha；**`p:style`**（`fillRef`/`lnRef`/`fontRef` → 主题 `fillStyleLst`/`lnStyleLst`，PowerPoint 自动形状几乎都靠它上色）；图片 `srcRect` 裁切；组合变换；占位符坐标从 layout/master 继承（`ctrTitle`≈`title`、`obj`≈`body`），找不到坐标时按类型给默认区域，**绝不静默丢文本** |
+| 文本 | 字号/粗斜体/下划线/颜色/主题字体（`+mn-lt` 等）、段内多 run、`a:br` 硬换行、对齐、项目符号、内边距、垂直锚点、`wrap="none"`、normAutofit 缩放；默认字号取母版 `txStyles` 的 titleStyle/bodyStyle/otherStyle |
+| 表格 | `a:tbl`：列宽（`tblGrid`，按框宽缩放）、行高、`gridSpan`/`hMerge`/`vMerge`、单元格填充（`tcPr`）、显式边框（`lnL/R/T/B`，无则浅色默认网格）、内边距与文字；图表/SmartArt 画一个浅色占位框标出位置 |
+| 字体 | 系统字体优先（`fz_load_system_font`，fallback 链 Arial/Helvetica/DejaVu/Segoe UI/YaHei…），逐字符 CJK 回退；**转换器自建的 `fz_context` 必须自己调用 `install_load_windows_font_funcs`**（SumatraPDF 的平台字体加载器是按 ctx 安装的），否则 `fz_load_system_font` 静默返回 NULL、文字全部消失——真机首版正是这个 bug；`SUMATRA_PPTX_FONT=<字体文件>` 可强制统一字体（测试用） |
+| 输出 | `pdf_page_write` + `pdf_add_page` 建页，`pdf_subset_fonts` 做子集化（页号 0 基），序列化到内存后由宿主 `file::WriteFile` 落盘（MuPDF 自己的文件输出在本环境打不开部分 Windows 临时路径）|
+| 失败策略 | 逐形状 `fz_try` 隔离：单个形状/图片/表格出错只跳过它；整体失败（读不出包、0 页）回退到上游的线性化文本渲染，不阻断打开 |
+| 归类 | `.pptx` 归入 PDF 栏：`local/Tabs.cpp` 的 `IsWindowTabPdf` 与 `local/CommandPalette.cpp` 的 `IsRecentTabPdf` 把 `.pptx` 也视作 PDF（转换后引擎本身就是 PDF），竖排标签列表与 Alt+Y 的 PDF 历史都包含演示文稿 |
+| 验证 | 自制 16:9 三页 `office-reader/deck.pptx`（主题色 + 母版/版式继承 + `ctrTitle` + `bgRef` 深色页 + 母版装饰 + `showMasterSp="0"` + `p:style` 形状/连接线 + 表格含合并单元格 + PNG `srcRect` + 图片背景 + 图表占位），**不设任何环境变量**：GUI 3 页、`Ctrl+A` 整篇高亮、`Ctrl+C` 文本入剪贴板；截图 `office-reader/shot-deck-{1,2,3}.png`、`shot-pptx-*.png` |
+| 已知限制 | 图表（`c:chart`）与 SmartArt 只占位不绘制；表格样式（`tblPr/tableStyleId`）不解析，仅显式 `tcPr` + 默认网格；渐变取均值；旋转/翻转、阴影/发光、动画与切换、图片重上色、形状图片填充（`p:sp` 的 `blipFill`）未实现；TTC/CJK 字体整份嵌入时输出偏大；临时 PDF 落在 `%TEMP%`，未做磁盘缓存与清理；演示文稿视为只读，转换结果永不写回 `.pptx` |
 ## 4. 会话恢复时序
 
 ```text
