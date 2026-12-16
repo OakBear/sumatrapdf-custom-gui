@@ -22,6 +22,7 @@
 #include "SumatraPDF.h"
 #include "WindowTab.h"
 #include "MainWindow.h"
+#include "MainWindowCommon.h"
 #include "EmbeddedResources.h"
 #include "MarkdownToc.h"
 #include "FileThumbnails.h"
@@ -165,10 +166,16 @@ struct MarkdownLaunchTask {
     Str dest; // owned
     bool openInNewWindow = false;
     bool revealOnly = false;
+    Str findTerm; // owned
+    bool matchCase = false;
+    bool wholeWord = false;
+    int findIdx = -1;
+    int findGen = 0;
 
     ~MarkdownLaunchTask() {
         str::Free(path);
         str::Free(dest);
+        str::Free(findTerm);
     }
 };
 
@@ -436,33 +443,40 @@ void MarkdownModel::FindAllPages(Str term, bool matchCase, bool wholeWord, int g
     BrowserViewFindAllPages(docView, urls, term, matchCase, wholeWord, gen);
 }
 
-// navigate to pageNo and, once it has loaded, highlight term there and make
-// its idx-th match current (see OnDocumentComplete)
-// The path a link points at when it's a file the browser view can't show itself
-// (a .pdf, .epub, an archive, ...), or {} when the link stays in the view.
-// Unlike VirtualUrlToFileTemp() this doesn't fall back to page lookups, so a
-// link to a file that doesn't exist still resolves (and reports an error).
+// A cross-file link needs its own tab. Same-file links stay in the reader.
 TempStr MarkdownModel::LinkedDocPathTemp(Str url) const {
-    if (len(url) == 0 || IsMarkdownExternalUrl(url)) {
+    if (len(url) == 0 || str::StartsWith(url, StrL("#")) || IsMarkdownExternalUrl(url)) {
         return {};
     }
     // WebView2 reports an in-document url with the virtual host already stripped
     // ("sub/doc.pdf"), a TOC destination carries it; normalize to have it
-    TempStr urlPath = NormalizeMarkdownUrlTemp(url);
-    if (len(urlPath) == 0 || !str::TrimPrefix(urlPath, Str(kMdVirtualHost)) || IsBrowserViewableExt(urlPath)) {
+    TempStr virtualUrl = NormalizeMarkdownUrlTemp(url);
+    Str urlPath = virtualUrl;
+    if (!str::TrimPrefix(urlPath, Str(kMdVirtualHost)) || len(urlPath) == 0) {
         return {};
+    }
+    bool browserViewable = IsBrowserViewableExt(urlPath);
+    if (isHtml && browserViewable) {
+        return {};
+    }
+    if (browserViewable) {
+        if (str::Eq(virtualUrl, FileToVirtualUrlTemp(fileName))) {
+            return {};
+        }
+        TempStr page = VirtualUrlToFileTemp(virtualUrl);
+        if (file::Exists(page)) {
+            return path::IsSame(page, fileName) ? Str{} : path::NormalizeTemp(page);
+        }
     }
     TempStr decoded = url::DecodeTemp(urlPath);
     TempStr anchorDir = len(fileName) > 0 ? path::GetDirTemp(fileName) : str::DupTemp(baseDir);
     TempStr upResolved = ResolveUpRelPathTemp(anchorDir, decoded);
-    if (upResolved) {
-        return path::NormalizeTemp(upResolved);
-    }
     TempStr rel = str::ReplaceTemp(decoded, StrL("/"), StrL(kPathSep));
-    if (!IsRelPathInDir(rel)) {
+    if (len(upResolved) == 0 && !IsRelPathInDir(rel)) {
         return {};
     }
-    return path::NormalizeTemp(path::JoinTemp(baseDir, rel));
+    TempStr target = path::NormalizeTemp(upResolved ? upResolved : path::JoinTemp(baseDir, rel));
+    return path::IsSame(target, fileName) ? Str{} : target;
 }
 
 // Runs on the UI thread, from the message loop.
@@ -488,20 +502,33 @@ static void MarkdownLaunchDoc(MarkdownLaunchTask* task) {
     dest->openInNewWindow = task->openInNewWindow;
     mm->cb->GotoLink(dest);
     delete dest;
+    if (task->findTerm) {
+        WindowTab* tab = FindTabByFile(task->path);
+        MarkdownModel* target = tab ? tab->AsMarkdown() : nullptr;
+        if (target) {
+            target->GoToPageWithFind(target->CurrentPageNo(), task->findTerm, task->matchCase, task->wholeWord,
+                                     task->findIdx, task->findGen);
+        }
+    }
 }
 
-void MarkdownModel::OnWorkspaceOpenFile(Str path, Str mode) {
+void MarkdownModel::QueueDocumentOpen(Str path, Str dest, bool newWindow, bool revealOnly) {
     if (len(path) == 0 || launchTask) {
         return;
     }
     auto* task = new MarkdownLaunchTask;
     task->model = this;
     task->path = str::Dup(path);
-    task->openInNewWindow = str::EqI(mode, StrL("window"));
-    task->revealOnly = str::EqI(mode, StrL("reveal"));
+    task->dest = str::Dup(dest);
+    task->openInNewWindow = newWindow;
+    task->revealOnly = revealOnly;
     launchTask = task;
     auto fn = MkFunc0(MarkdownLaunchDoc, task);
-    uitask::Post(fn, "MarkdownWorkspaceOpenFile");
+    uitask::Post(fn, "MarkdownLaunchDoc");
+}
+
+void MarkdownModel::OnWorkspaceOpenFile(Str path, Str mode) {
+    QueueDocumentOpen(path, {}, str::EqI(mode, StrL("window")), str::EqI(mode, StrL("reveal")));
 }
 
 struct MarkdownPrefTask {
@@ -577,13 +604,7 @@ void MarkdownModel::OnWorkspaceSetPref(Str key, Str val) {
     uitask::Post(MkFunc0(MarkdownApplyPrefTask, t), "MarkdownWorkspaceSetPref");
 }
 
-// A relative link can point at a document rather than at a page of this one, e.g.
-// [the manual](./manual.pdf). Let the app open it (in a tab for the formats we
-// support, in the shell otherwise) instead of navigating the document webview to
-// it, which would render the raw bytes as HTML (discussion #5924).
-//
-// Deferred to a uitask: opening the document selects a new tab, which tears this
-// model's webview down, and we may be called from inside one of its callbacks.
+// Defer tab switches until WebView2 has finished dispatching the link event.
 bool MarkdownModel::OpenLinkedDocument(Str url) {
     if (!cb) {
         return false;
@@ -592,17 +613,11 @@ bool MarkdownModel::OpenLinkedDocument(Str url) {
     if (len(filePath) == 0) {
         return false;
     }
-    if (launchTask) {
-        // an open is already queued (link clicked twice): the first one wins
-        return true;
+    Str dest = UrlFragmentTemp(url);
+    if (dest && GuessFileTypeFromName(filePath, true) == FileType::Markdown) {
+        dest = str::JoinTemp(StrL("#"), url::EncodePathTemp(dest));
     }
-    auto* task = new MarkdownLaunchTask;
-    task->model = this;
-    task->path = str::Dup(filePath);
-    task->dest = str::Dup(UrlFragmentTemp(url));
-    launchTask = task;
-    auto fn = MkFunc0(MarkdownLaunchDoc, task);
-    uitask::Post(fn, "MarkdownLaunchDoc");
+    QueueDocumentOpen(filePath, dest);
     return true;
 }
 
@@ -644,8 +659,25 @@ void MarkdownModel::GoToPage(int pageNo, bool /*addNavPoint*/) {
         DisplayPage(currentPageUrl);
         return;
     }
-    TempStr url = FileToVirtualUrlTemp(pages[pageNo - 1]);
-    DisplayPage(url);
+    Str target = pages[pageNo - 1];
+    if (!isHtml && !path::IsSame(target, fileName)) {
+        QueueDocumentOpen(target);
+        // Folder-wide search also navigates via GoToPage. Highlight the hit
+        // in the destination tab once its document is ready.
+        if (hasPendingFind) {
+            if (launchTask && path::IsSame(launchTask->path, target)) {
+                str::ReplaceWithCopy(&launchTask->findTerm, pendingFindTerm);
+                launchTask->matchCase = pendingFindMatchCase;
+                launchTask->wholeWord = pendingFindWholeWord;
+                launchTask->findIdx = pendingFindIdx;
+                launchTask->findGen = pendingFindGen;
+            }
+            hasPendingFind = false;
+            str::FreePtr(&pendingFindTerm);
+        }
+        return;
+    }
+    DisplayPage(FileToVirtualUrlTemp(target));
 }
 
 MarkdownModel* MarkdownModel::AsMarkdown() {
@@ -687,15 +719,13 @@ bool MarkdownModel::OnBeforeNavigate(Str url, bool newWindow) {
         }
         return false;
     }
-    // a link to a document (.pdf, .epub, ...) opens in the app, not in the view
     if (OpenLinkedDocument(url)) {
         return false;
     }
     // new-window request for an in-document URL: navigate in place
     if (newWindow) {
-        TempStr plainUrl = NormalizeMarkdownUrlTemp(url);
-        if (plainUrl) {
-            DisplayPage(plainUrl);
+        if (url) {
+            DisplayPage(url);
         }
         return false;
     }
@@ -733,17 +763,8 @@ void MarkdownModel::OnDocumentComplete(Str url) {
     TempStr plainUrl = NormalizeMarkdownUrlTemp(url);
     TempStr filePath = VirtualUrlToFileTemp(plainUrl);
     MaybeCaptureThumbnail(filePath);
-    bool switchedSingleFile = false;
     int pageNo = pages.Find(filePath) + 1;
-    if (pageNo < 1 && !isHtml && len(filePath) > 0 && file::Exists(filePath) &&
-        !(gSettings && gSettings->markdownUI.folderBookMode)) {
-        str::ReplaceWithCopy(&this->fileName, filePath);
-        str::ReplaceWithCopy(&this->baseDir, path::GetDirTemp(filePath));
-        pages.Reset();
-        pages.Append(filePath);
-        pageNo = 1;
-        switchedSingleFile = true;
-    } else if (pageNo < 1) {
+    if (pageNo < 1) {
         pageNo = currentPageNo;
     }
     currentPageNo = pageNo;
@@ -751,9 +772,6 @@ void MarkdownModel::OnDocumentComplete(Str url) {
     // Keep GetFilePath() on the currently shown .md (folder multi-file model).
     if (ValidPageNo(pageNo)) {
         str::ReplaceWithCopy(&this->fileName, pages[pageNo - 1]);
-    }
-    if (switchedSingleFile) {
-        RebuildTocAsync();
     }
 
     // a heading fragment is the destination; don't overwrite it with a
@@ -858,21 +876,126 @@ static TempStr WorkspaceParentDirTemp(Str dir) {
     return parent;
 }
 
+static TempStr WorkspaceAbsolutePathTemp(Str input, Str base) {
+    TempStr path = str::ReplaceTemp(input, StrL("/"), StrL("\\"));
+    if (len(path) == 2 && path.s[1] == ':') {
+        path = str::JoinTemp(path, StrL("\\"));
+    } else if (str::StartsWith(path, StrL("\\")) && !str::StartsWith(path, StrL("\\\\"))) {
+        Str root = base;
+        for (TempStr parent = WorkspaceParentDirTemp(root); parent; parent = WorkspaceParentDirTemp(root)) {
+            if (str::Eq(parent, root)) {
+                break;
+            }
+            root = parent;
+        }
+        path = path::JoinTemp(root, Str(path.s + 1, path.len - 1));
+    } else if (!path::IsAbsolute(path)) {
+        path = path::JoinTemp(base, path);
+    }
+    return path::NormalizeTemp(path);
+}
+
+static TempStr ResolveWorkspacePathTemp(Str input, Str base) {
+    str::TrimWs(input);
+    const Str quotes[][2] = {{StrL("\""), StrL("\"")}, {StrL("'"), StrL("'")},
+                             {StrL("“"), StrL("”")}, {StrL("‘"), StrL("’")}, {StrL("<"), StrL(">")}};
+    for (const auto& pair : quotes) {
+        if (len(input) >= len(pair[0]) + len(pair[1]) && str::StartsWith(input, pair[0]) &&
+            str::EndsWith(input, pair[1])) {
+            input.s += len(pair[0]);
+            input.len -= len(pair[0]) + len(pair[1]);
+            break;
+        }
+    }
+    if (len(input) == 0 || len(input) != len(CStrTemp(input))) {
+        return {};
+    }
+
+    if (str::StartsWithI(input, StrL("file:"))) {
+        Str authority = input;
+        bool hasAuthority = str::TrimPrefixI(authority, StrL("file://"));
+        if (hasAuthority && str::TrimPrefixI(authority, StrL("localhost/"))) {
+            input = str::JoinTemp(StrL("file:///"), authority);
+            hasAuthority = false;
+        }
+        TempStr path;
+        PathFromFileUriTemp(input, &path, nullptr);
+        if (len(path) == 0 || len(path) != len(CStrTemp(path))) {
+            return {};
+        }
+        if (hasAuthority && !str::StartsWith(authority, StrL("/")) && !(path.len >= 2 && path.s[1] == ':')) {
+            path = str::JoinTemp(StrL("\\\\"), path);
+        }
+        return WorkspaceAbsolutePathTemp(path, base);
+    }
+
+    Str expandedInput = input;
+    if (str::Eq(input, StrL("~")) || str::StartsWith(input, StrL("~/")) || str::StartsWith(input, StrL("~\\"))) {
+        Str rest(input.s + 1, input.len - 1);
+        expandedInput = str::JoinTemp(StrL("%USERPROFILE%"), rest);
+    }
+    if (str::ContainsChar(expandedInput, '%')) {
+        // Expand or interpret the prefix before normalizing away any '..'.
+        const WCHAR* pattern = CWStrTemp(expandedInput);
+        DWORD capacity = ExpandEnvironmentStringsW(pattern, nullptr, 0);
+        if (capacity > 0 && capacity <= 32768) {
+            WCHAR* expanded = AllocArrayTemp<WCHAR>((int)capacity);
+            DWORD count = ExpandEnvironmentStringsW(pattern, expanded, capacity);
+            if (count > 0 && count <= capacity) {
+                TempStr expansion = ToUtf8Temp(WStr(expanded, (int)count - 1));
+                if (!str::Eq(expansion, expandedInput)) {
+                    TempStr candidate = WorkspaceAbsolutePathTemp(expansion, base);
+                    if (path::GetType(candidate) != path::Type::None) {
+                        return candidate;
+                    }
+                }
+            }
+        }
+    }
+
+    // Preserve an exact filename containing a sequence like '%20'.
+    TempStr literal = WorkspaceAbsolutePathTemp(input, base);
+    if (str::ContainsChar(input, '%') && path::GetType(literal) == path::Type::None) {
+        TempStr decoded = url::DecodeTemp(input);
+        if (len(decoded) == len(CStrTemp(decoded))) {
+            return WorkspaceAbsolutePathTemp(decoded, base);
+        }
+    }
+    return literal;
+}
+
 static Str BuildWorkspaceApiJson(Str url, Str fileName, Str baseDir, Str* apiBufOut) {
     constexpr Str listPrefix = StrL("https://sumatrapdf.markdown/_md_api/list/");
+    constexpr Str pathPrefix = StrL("https://sumatrapdf.markdown/_md_api/path/");
     constexpr Str listSuffix = StrL(".json");
-    if (!str::TrimPrefix(url, listPrefix) || !str::EndsWith(url, listSuffix)) {
+    bool resolveInput = str::TrimPrefix(url, pathPrefix);
+    if ((!resolveInput && !str::TrimPrefix(url, listPrefix)) || !str::EndsWith(url, listSuffix)) {
         return {};
     }
     // WebView strips the query string before calling the resource provider.
     // Keep the encoded directory in the resource path and decode it exactly once.
     url.len -= listSuffix.len;
-    TempStr reqDir = url::DecodeTemp(url);
     TempStr curFile = len(fileName) > 0 ? path::NormalizeTemp(fileName) : Str{};
     TempStr curDir = curFile ? path::GetDirTemp(curFile) : path::NormalizeTemp(baseDir);
     TempStr targetDir = curDir;
-    if (reqDir) {
-        reqDir = str::ReplaceTemp(reqDir, StrL("/"), StrL(kPathSep));
+    if (resolveInput) {
+        Str encodedBase, encodedInput;
+        if (!str::CutChar(url, '/', &encodedBase, &encodedInput)) {
+            return {};
+        }
+        TempStr base = url::DecodeTemp(encodedBase);
+        targetDir = ResolveWorkspacePathTemp(url::DecodeTemp(encodedInput), base && path::IsAbsolute(base) ? base : curDir);
+        if (targetDir && path::GetType(targetDir) == path::Type::File) {
+            str::Builder out;
+            out.Append(StrL("{\"openFile\":"));
+            AppendJsonEscaped(out, targetDir);
+            out.AppendChar('}');
+            str::Free(*apiBufOut);
+            *apiBufOut = out.TakeStr();
+            return *apiBufOut;
+        }
+    } else if (url) {
+        TempStr reqDir = url::DecodeTemp(url);
         if (!path::IsAbsolute(reqDir)) {
             return {};
         }
@@ -954,7 +1077,9 @@ Str MarkdownModel::GetDataForUrl(Str url) {
     ScopedMutex scope(&docAccess);
     TempStr plainUrl = NormalizeMarkdownUrlTemp(url);
     if (str::StartsWithI(plainUrl, StrL("https://sumatrapdf.markdown/_md_api/"))) {
-        return isHtml ? Str{} : BuildWorkspaceApiJson(plainUrl, fileName, baseDir, &lastApiPayload);
+        return isHtml || gPluginMode || !CanAccessDisk()
+                   ? Str{}
+                   : BuildWorkspaceApiJson(plainUrl, fileName, baseDir, &lastApiPayload);
     }
     Str cached = GetCachedData(plainUrl);
     if (cached) {
@@ -996,6 +1121,10 @@ Str MarkdownModel::GetDataForUrl(Str url) {
 
 // engine-owned; do not delete
 IPageDestination* MarkdownModel::GetNamedDest(Str name) {
+    if (!isHtml && str::StartsWith(name, StrL("#"))) {
+        TempStr url = str::JoinTemp(FileToVirtualUrlTemp(fileName), name);
+        return NewMarkdownNamedDest(poolAlloc, url, currentPageNo);
+    }
     TempStr url = UrlPathTemp(name);
     int pageNo = 0;
     TempStr filePath = VirtualUrlToFileTemp(url);

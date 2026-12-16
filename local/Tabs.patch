@@ -1,5 +1,5 @@
---- /tmp/sumatra-work-20261209/sumatrapdf/src/Tabs.cpp	2026-11-06 21:32:22.000000000 +0800
-+++ /cluster/home/it_stu107/for_antigravity/sumatrapdf-markdown-20261209/repo/local/Tabs.cpp	2026-12-09 11:34:29.000000000 +0800
+--- a/src/Tabs.cpp
++++ b/src/Tabs.cpp
 @@ -33,6 +33,7 @@
  #include "ReadingBar.h"
  #include "SelectionToolbar.h"
@@ -38,7 +38,7 @@
  static void UpdateTabTitle(WindowTab* tab) {
      if (!tab) {
          return;
-@@ -64,10 +88,19 @@
+@@ -64,10 +88,20 @@
      TempStr tooltip = MakeTabTooltipTemp(tab->filePath, dirty);
      // a "+" Home tab a document was opened in is sized like the other documents
      TabInfo* ti = win->tabsCtrl->GetTab(idx);
@@ -52,13 +52,23 @@
      }
      win->tabsCtrl->SetTextAndTooltip(idx, title, tooltip);
 +    if (mdChanged) {
++        win->tabsCtrl->RebuildTabCtrls();
 +        win->tabsCtrl->LayoutTabs();
 +        win->tabsCtrl->ScheduleRepaint();
 +    }
      UpdateTabPageText(tab);
  }
  
-@@ -145,6 +178,8 @@
+@@ -108,6 +142,8 @@
+         HWND hwnd = win->tabsCtrl->hwnd ? win->tabsCtrl->hwnd : win->hwndFrame;
+         win->tabsCtrl->tabDefaultDx = DpiScale(gSettings->tabWidth);
+         win->tabsCtrl->equalWidth = gSettings->tabsEqualWidth;
++        win->tabsCtrl->currentTabPerType = gSettings->currentTabPerType;
++        win->tabsCtrl->tabSlotsPerType = std::max(1, gSettings->tabSlotsPerType);
+     }
+     // Lay out only when the bar stays visible. Hiding it right after
+     // TabCtrl_SetItemSize invalidated the control leaves a pending WM_PAINT for
+@@ -145,6 +181,8 @@
      // ask before removing: afterwards CurrentTab() follows the strip's new
      // selection unless currentTabTemp happens to be set
      bool closedCurrentTab = IsCurrentTab(win, tab);
@@ -67,7 +77,7 @@
      WindowTab* tab2 = win->tabsCtrl->RemoveTab<WindowTab*>(idx);
      ReportIf(tab != tab2);
      if (closedCurrentTab) {
-@@ -180,10 +215,29 @@
+@@ -180,10 +218,29 @@
      tab = win->CurrentTab();
      LoadModelIntoTab(tab);
  #else
@@ -100,7 +110,54 @@
      win->tabsCtrl->SetSelected(newIdx);
      tab = win->CurrentTab();
      // seen in crash report that tab was WindowTab::Type::None
-@@ -509,6 +563,46 @@
+@@ -344,9 +401,46 @@
+ }
+ 
+ // TODO: add "Move to another window" sub-menu
++static void ApplyTabLayoutSettings() {
++    for (MainWindow* win : gWindows) {
++        if (win->tabsCtrl) {
++            UpdateTabWidth(win);
++            win->tabsCtrl->ScheduleRepaint();
++        }
++    }
++    ScheduleSaveSettings();
++}
++
++static void ShowTabSlotMenu(MainWindow* win, Point pt) {
++    HMENU menu = CreatePopupMenu();
++    if (!menu) return;
++    AppendMenuW(menu, MF_STRING | MF_DISABLED, 0, L"每种类型的标签位 / Tabs per type");
++    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
++    for (int count = 1; count <= 8; count++) {
++        WCHAR label[] = L"&1";
++        label[1] = (WCHAR)(L'0' + count);
++        UINT flags = MF_STRING;
++        if (win->tabsCtrl->tabSlotsPerType == count) flags |= MF_CHECKED;
++        AppendMenuW(menu, flags, count, label);
++    }
++    int count = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_RIGHTALIGN, pt.x, pt.y, 0,
++                               win->hwndFrame, nullptr);
++    DestroyMenu(menu);
++    if (count > 0 && IsMainWindowValidAndNotClosing(win)) {
++        gSettings->tabSlotsPerType = count;
++        gSettings->currentTabPerType = true;
++        ApplyTabLayoutSettings();
++    }
++}
++
+ static void TabsContextMenu(TabsCtrl* tabsCtrl, VirtMouseEvent* ev) {
+     MainWindow* win = FindMainWindowByHwnd(tabsCtrl->hwnd);
+     if (!win) {
++        return;
++    }
++    if (tabsCtrl->IsOverLayoutButton(ev->ptWindow)) {
++        ev->didHandle = true;
++        ShowTabSlotMenu(win, HwndClientToScreen(tabsCtrl->hwnd, ev->ptWindow));
+         return;
+     }
+     TabsCtrl::MouseState tabState = tabsCtrl->TabStateFromMousePosition(ev->ptWindow);
+@@ -509,6 +603,51 @@
      MaybeMigrateTab(tab, releaseWnd, ev->releasePoint);
  }
  
@@ -144,18 +201,26 @@
 +    }
 +}
 +
++static void ToggleCurrentTabPerType(MainWindow*) {
++    gSettings->currentTabPerType = !gSettings->currentTabPerType;
++    ApplyTabLayoutSettings();
++}
++
  void CreateTabbar(MainWindow* win) {
      if (win->frameDpi > 0) {
          DpiSet(win->frameDpi, win->frameDpi);
-@@ -528,6 +622,7 @@
+@@ -528,6 +667,10 @@
      tabsCtrl->onSelectionChanged = MkFunc1(MainWindowTabSelectionChanged, win);
      tabsCtrl->onContextMenu = MkFunc1(TabsContextMenu, tabsCtrl);
      tabsCtrl->onTabMigration = MkFunc1(MainWindowTabMigration, win);
++    tabsCtrl->currentTabPerType = gSettings->currentTabPerType;
++    tabsCtrl->tabSlotsPerType = std::max(1, gSettings->tabSlotsPerType);
++    tabsCtrl->onToggleCurrentTabPerType = MkFunc0<MainWindow>(ToggleCurrentTabPerType, win);
 +    tabsCtrl->onTabListOrder = MkFunc1(CollectTabListOrder, win);
      tabsCtrl->onPlusClick = MkFunc0<MainWindow>(OnTabsPlusClick, win);
      tabsCtrl->Create(args);
      win->tabsCtrl = tabsCtrl;
-@@ -692,6 +787,8 @@
+@@ -692,6 +835,8 @@
      newTab->tooltip = str::Dup(MakeTabTooltipTemp(tab->filePath, false));
      newTab->userData = (UINT_PTR)tab;
      newTab->tabColor = tab->tabColor;

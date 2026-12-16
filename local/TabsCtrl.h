@@ -140,6 +140,10 @@ struct TabsCtrl : VirtCtrl {
     Func1<Vec<int>*> onTabListOrder;
     // must not change the tabs directly: that deletes the button being clicked
     Func0 onPlusClick;
+    Func0 onToggleCurrentTabPerType;
+    bool currentTabPerType = true;
+    int tabSlotsPerType = 1;
+    bool IsOverLayoutButton(Point pt);
 
     // colors: kColTab* (the unselected and hovered shades are derived from
     // kColTabBg; a tab with a TabInfo::tabColor of its own overrides it)
@@ -189,6 +193,7 @@ struct TabsCtrl : VirtCtrl {
     void SetHighlighted(int idx);
 
     void LayoutTabs();
+    void LayoutGroup(bool markdown, Rect area, const Vec<int>& visible);
     void ScheduleRepaint();
     TabsCtrl::MouseState TabStateFromMousePosition(const Point& p);
     HBITMAP RenderForDragging(int idx);

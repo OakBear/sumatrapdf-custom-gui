@@ -63,6 +63,7 @@ struct MarkdownModel : BrowserDocController {
     void RebuildTocAsync();
     void ReloadContent(bool rebuildToc = true);
     void OnReaderState(int words, int readMin, int scrollPct, int headingIdx);
+    void QueueDocumentOpen(Str path, Str dest = {}, bool newWindow = false, bool revealOnly = false);
     void OnWorkspaceOpenFile(Str path, Str mode);
     void OnWorkspaceSetPref(Str key, Str val);
     void SetToc(TocTree*);

@@ -1110,7 +1110,9 @@ static const FieldInfo gSettingsFields[] = {
     {offsetof(Settings, preventSleepInFullscreen), SettingType::Bool, true},
     {offsetof(Settings, tabWidth), SettingType::Int, 300},
     {offsetof(Settings, tabsEqualWidth), SettingType::Bool, true},
-    {offsetof(Settings, recentPdfTabLimit), SettingType::Int, 8},
+    {offsetof(Settings, currentTabPerType), SettingType::Bool, true},
+    {offsetof(Settings, tabSlotsPerType), SettingType::Int, 1},
+    {offsetof(Settings, recentPdfTabLimit), SettingType::Int, 16},
     {offsetof(Settings, theme), SettingType::String, (intptr_t)"Light"},
     {offsetof(Settings, helpTheme), SettingType::String, (intptr_t)"app", false, gEnumSettingsHelpTheme, nullptr},
     {offsetof(Settings, lastLightTheme), SettingType::String, (intptr_t)"", true},
@@ -1232,7 +1234,7 @@ const StructInfo gSettingsInfo = {
     "Numbers\0TocWrapText\0AutoGenerateTOC\0ShowStartPage\0SidebarDx\0Scrollbars\0ScrollbarInSinglePage\0SmoothScroll\0"
     "ScrollLineAmount\0SaveMemory\0PaddingAfterLastPage\0ContinuousScrollFollowsRotation\0IgnoreDestinationZoom\0Highli"
     "ghtLinkDestination\0CitationHoverDelay\0ReadAloudVoiceId\0ReadAloudSpeed\0ReadingAutoScrollSpeed\0ReadingAutoScrol"
-    "lMinutes\0ReadingBar\0FastScrollOverScrollbar\0PreventSleepInFullscreen\0TabWidth\0TabsEqualWidth\0RecentPdfTabLimit"
+    "lMinutes\0ReadingBar\0FastScrollOverScrollbar\0PreventSleepInFullscreen\0TabWidth\0TabsEqualWidth\0CurrentTabPerType\0TabSlotsPerType\0RecentPdfTabLimit"
     "\0Theme\0HelpThem"
     "e\0LastLightTheme\0LastDarkTheme\0DocumentColorsFollowTheme\0TocDy\0SidebarMiddleDy\0ToolbarCustomLayout\0ToolbarS"
     "howReadAloud\0ToolbarSize\0TreeFontName\0TreeFontSize\0UIFontSize\0DisableAntiAlias\0EngineeringDrawingEnhance\0Di"
@@ -1357,7 +1359,7 @@ const StructInfo gSettingsInfo = {
     "on the page to keep your place. Highlight fills the band; Invert dims everything else\0if true, mouse wheel "
     "scrolling is faster when mouse is over a scrollbar\0if true, prevents the screen from turning off when in "
     "fullscreen or presentation mode\0maximum width of a single tab, in pixels at 100% display scaling (at least "
-    "60)\0if true, all tabs are equally wide. If false, a tab is as wide as its file name needs, up to TabWidth\0maximum previous PDFs shown by Alt+Y "
+    "60)\0if true, all tabs are equally wide. If false, a tab is as wide as its file name needs, up to TabWidth\0limit each half of the tab bar to recent files\0number of slots per type when CurrentTabPerType is enabled (minimum 1)\0maximum previous PDFs shown by Alt+Y "
     "(0 disables the shortcut, maximum 100)\0valid "
     "themes: Light, Dark, Light Warm, Dark from 3.5, Charcoal, Solarized Light, Solarized Dark, Dracula, Nebula, "
     "Greeny, Choco, Purpy, One Dark, Monokai, Nord, GitHub Dark, Catppuccin Mocha, Tokyo Night, Gruvbox, Night Owl, "

@@ -1,6 +1,14 @@
---- /tmp/sumatra-work-20261209/sumatrapdf/src/CommandPalette.cpp	2026-11-06 21:32:22.000000000 +0800
-+++ /cluster/home/it_stu107/for_antigravity/sumatrapdf-markdown-20261209/repo/local/CommandPalette.cpp	2026-12-09 11:33:08.000000000 +0800
-@@ -103,6 +103,8 @@
+--- a/src/CommandPalette.cpp
++++ b/src/CommandPalette.cpp
+@@ -2,6 +2,7 @@
+    License: Simplified BSD (see COPYING.BSD) */
+ 
+ #include "base/Base.h"
++#include <algorithm>
+ 
+ #include "base/Pixmap.h"
+ #include "base/Win.h"
+@@ -103,6 +104,8 @@
      bool thumbnailMode = false;
      bool smartTabMode = false;
      bool stickyMode = false;
@@ -9,7 +17,7 @@
  
      void PreTranslate(WindowBase::PreTranslateEvent*);
      void OnKeyDown(KeyEvent*);
-@@ -112,6 +114,7 @@
+@@ -112,6 +115,7 @@
      void CollectStrings(MainWindow*);
      void CollectTabsRegular(MainWindow*, WindowTab* currTab);
      void CollectTabsMru(MainWindow*, WindowTab* currTab);
@@ -17,7 +25,7 @@
      void CollectToc(MainWindow*);
      void CollectFavorites(MainWindow*);
      void CollectAnnotations(MainWindow*);
-@@ -224,6 +227,7 @@
+@@ -224,6 +228,7 @@
  CommandPaletteWnd* gCommandPaletteWnd = nullptr;
  static int gPaletteOpDepth = 0;
  static HWND gHwndToActivateOnClose = nullptr;
@@ -25,7 +33,7 @@
  static WindowTab* gTabToSelectOnClose = nullptr;
  static i32 gCmdIdToExecOnClose = 0;
  // canvas mouse position when the palette was opened, as WM_COMMAND LPARAM
-@@ -277,7 +281,8 @@
+@@ -277,7 +282,8 @@
      if (gTabToSelectOnClose) {
          WindowTab* tab = gTabToSelectOnClose;
          gTabToSelectOnClose = nullptr;
@@ -35,7 +43,7 @@
              SelectTabInWindow(tab);
          }
      }
-@@ -304,6 +309,7 @@
+@@ -304,6 +310,7 @@
      if (!gCommandPaletteWnd) {
          return;
      }
@@ -43,7 +51,7 @@
      gCmdIdToExecOnClose = cmdId;
      if (IsMainWindowValidAndNotClosing(gCommandPaletteWnd->win)) {
          HighlightTab(gCommandPaletteWnd->win, nullptr);
-@@ -638,7 +644,7 @@
+@@ -638,7 +645,7 @@
      }
  
      if (ev->vkey == VK_DELETE) {
@@ -52,7 +60,7 @@
              ev->didHandle = true;
          }
          // not a removable list item: let the edit control process Delete
-@@ -745,7 +751,7 @@
+@@ -745,7 +752,7 @@
  // smart-tab releases Ctrl after the palette is open; key-downs go via onKeyDown
  void CommandPaletteWnd::PreTranslate(WindowBase::PreTranslateEvent* ev) {
      MSG& msg = *ev->msg;
@@ -61,7 +69,7 @@
          if (!stickyMode) {
              ExecuteCurrentSelection();
          }
-@@ -755,7 +761,7 @@
+@@ -755,7 +762,7 @@
  
  void CommandPaletteWnd::ExecuteCurrentSelection() {
      int idx = listBox->GetCurrentSelection();
@@ -70,7 +78,7 @@
          return;
      }
      auto* m = (ListBoxModelCP*)listBox->model;
-@@ -936,7 +942,14 @@
+@@ -936,7 +943,14 @@
      Color colBg = ThemeWindowControlBackgroundColor();
      Color colMuted = ThemeWindowDarkerTextColor();
      PaletteHint hints[kPaletteMaxHints];
@@ -86,7 +94,7 @@
      for (int i = 0; i < nHelp; i++) {
          helpRow->AddChild(NewKeyHint(PaletteFont(kPaletteHintFontPx), hints[i].key, hints[i].desc, colMuted, colBg));
      }
-@@ -973,7 +986,8 @@
+@@ -973,7 +987,8 @@
      }
      int shown = listBox->model ? listBox->model->ItemsCount() : 0;
      Str prev = countText->s;
@@ -96,7 +104,7 @@
      if (str::Eq(prev, count)) {
          return;
      }
-@@ -1029,7 +1043,14 @@
+@@ -1029,7 +1044,14 @@
          smartTabMode = smartTabAdvance != 0;
      }
      tocMode = str::Eq(prefix, Str(kPalettePrefixTOC));
@@ -112,7 +120,7 @@
      {
          CreateCustomArgs args;
          args.visible = false;
-@@ -1059,7 +1080,7 @@
+@@ -1059,7 +1081,7 @@
          args.isMultiLine = false;
          args.withBorder = false;
          args.cueText = StrL("Type a command");
@@ -121,7 +129,7 @@
          args.font = PaletteFont(kPaletteQueryFontPx);
          args.isRtl = IsUIRtl();
          auto* c = new Edit();
-@@ -1067,8 +1088,12 @@
+@@ -1067,8 +1089,12 @@
          c->maxDx = 150;
          HWND ok = c->Create(args);
          ReportIf(!ok);
@@ -135,7 +143,7 @@
          vbox->AddChild(new Padding(c, DpiScaledInsets(kPaletteQueryPadDy, kPalettePadDx)));
          vbox->AddChild(NewPaletteRule());
      }
-@@ -1104,7 +1129,7 @@
+@@ -1104,7 +1130,7 @@
          listBox = c;
          overlay->AddChild(c);
  
@@ -144,7 +152,7 @@
              thumbnailCtrl = new PageThumbnailsCtrl(win, font, GetDpi(), ThumbnailsHost::Palette);
              thumbnailCtrl->onPageOpened = MkFunc0Void(ClosePaletteAfterThumbnail);
              thumbnailCtrl->SetIsVisible(false);
-@@ -1166,7 +1191,10 @@
+@@ -1166,7 +1192,10 @@
      EditSetCursorPosAtEnd(editQuery);
      if (smartTabMode) {
          int nItems = listBox->model->ItemsCount();
@@ -156,7 +164,7 @@
          CommandPaletteSetCurrentSelection(this, tabToSelect);
      } else if (tocMode) {
          int nItems = listBox->model->ItemsCount();
-@@ -1180,7 +1208,7 @@
+@@ -1180,7 +1209,7 @@
      return true;
  }
  
@@ -165,7 +173,7 @@
      if (gCommandPaletteWnd) {
          if (gCommandPaletteWnd->hwnd && IsWindow(gCommandPaletteWnd->hwnd)) {
              HwndSetFocus(gCommandPaletteWnd->hwnd);
-@@ -1205,12 +1233,82 @@
+@@ -1205,10 +1234,80 @@
          MkMethod1<CommandPaletteWnd, WindowBase::PreTranslateEvent*, &CommandPaletteWnd::PreTranslate>(wnd);
      wnd->SetFont(GetAppBiggerFont());
      wnd->win = win;
@@ -179,8 +187,8 @@
 +        return;
 +    }
      gHwndToActivateOnClose = win->hwndFrame;
- }
- 
++}
++
 +void RunCommandPalette(MainWindow* win, Str prefix, int smartTabAdvance) {
 +    OpenCommandPalette(win, prefix, smartTabAdvance, false);
 +}
@@ -245,55 +253,85 @@
 +        OpenCommandPalette(win, Str(kPalettePrefixTabs), IsShiftPressed() ? -1 : 1, true);
 +    }
 +    return true;
-+}
-+
- void CommandPaletteUpdateTheme() {
-     CommandPaletteWnd* wnd = gCommandPaletteWnd;
-     if (!wnd || !wnd->hwnd) {
-@@ -1616,6 +1714,46 @@
-         }
-     }
  }
+ 
+ void CommandPaletteUpdateTheme() {
+@@ -1614,6 +1713,78 @@
+                 AppendTab(tabs, tab, currTab, currTabIdx);
+             }
+         }
++    }
++}
 +
 +void CommandPaletteWnd::CollectRecentPdfTabs(MainWindow* mainWin) {
 +    WindowTab* current = mainWin->CurrentTab();
 +    int limit = limitValue(gSettings->recentPdfTabLimit, 0, 100);
++    auto openTabs = mainWin->Tabs();
++    Vec<Str> seen;
++    if (current && current->filePath) {
++        VecAppend(seen, current->filePath);
++    }
++    auto alreadyListed = [&](Str path) {
++        for (Str previous : seen) {
++            if (str::EqI(previous, path)) return true;
++        }
++        return false;
++    };
++    auto addOpen = [&](WindowTab* tab) {
++        if (len(tab->filePath) == 0 || tab->loadState == WindowTab::LoadState::Error || alreadyListed(tab->filePath)) return;
++        EngineBase* engine = tab->GetEngine();
++        if (engine ? EngineMupdfIsPdf(engine) : GuessFileTypeFromName(tab->filePath, true) == FileType::PDF) {
++            AppendTab(tabs, tab, current, currTabIdx);
++            VecAppend(seen, tab->filePath);
++        }
++    };
++
++    // Merge closed documents with restored tabs using the time of the last actual view.
++    Vec<FileState*> recent;
++    if (SettingsRememberOpenedFiles() && gSettings->fileStates) {
++        for (FileState* state : *gSettings->fileStates) {
++            if (state->lastOpenedUtc && GuessFileTypeFromName(state->filePath, true) == FileType::PDF) {
++                VecAppend(recent, state);
++            }
++        }
++    }
++    if (len(recent) > 1) {
++        std::stable_sort(recent.begin(), recent.end(), [](FileState* a, FileState* b) {
++            return str::Cmp(a->lastOpenedUtc, b->lastOpenedUtc) > 0;
++        });
++    }
++    for (FileState* state : recent) {
++        if (len(tabs) >= limit) return;
++        Str pathName = state->filePath;
++        if (alreadyListed(pathName)) continue;
++        WindowTab* open = nullptr;
++        for (WindowTab* tab : openTabs) {
++            if (str::EqI(tab->filePath, pathName)) {
++                open = tab;
++                break;
++            }
++        }
++        if (open) {
++            addOpen(open);
++        } else if (file::Exists(pathName)) {
++            ItemDataCP data;
++            data.filePath = pathName;
++            tabs.Append(path::GetBaseNameTemp(pathName), data);
++            VecAppend(seen, pathName);
++        }
++    }
++    // Retain the in-memory switcher when history is disabled or unavailable.
 +    auto* history = mainWin->tabSelectionHistory;
 +    if (history) {
 +        for (int i = len(*history) - 1; i >= 0 && len(tabs) < limit; i--) {
 +            WindowTab* tab = (*history)[i];
-+            if (tab != current && mainWin->GetTabIdx(tab) >= 0 && EngineMupdfIsPdf(tab->GetEngine())) {
-+                AppendTab(tabs, tab, current, currTabIdx);
-+            }
++            if (mainWin->GetTabIdx(tab) >= 0) addOpen(tab);
 +        }
 +    }
-+    // Fill the remaining slots with open PDFs, including unloaded tabs restored
-+    // from the previous session. Keep the recorded visit order first.
-+    auto openTabs = mainWin->Tabs();
 +    int count = len(openTabs);
-+    int currentIndex = mainWin->GetTabIdx(current);
-+    int historyCount = len(tabs);
++    int index = mainWin->GetTabIdx(current);
 +    for (int step = 1; step < count && len(tabs) < limit; step++) {
-+        WindowTab* tab = openTabs[(currentIndex - step + count) % count];
-+        bool alreadyAdded = false;
-+        for (int i = 0; i < historyCount; i++) {
-+            if (tabs.AtData(i)->tab == tab) {
-+                alreadyAdded = true;
-+                break;
-+            }
-+        }
-+        if (tab == current || alreadyAdded) {
-+            continue;
-+        }
-+        EngineBase* engine = tab->GetEngine();
-+        bool isPdf = engine ? EngineMupdfIsPdf(engine)
-+                            : tab->tabState && tab->loadState != WindowTab::LoadState::Error &&
-+                                  GuessFileTypeFromName(tab->filePath, true) == FileType::PDF;
-+        if (isPdf) {
-+            AppendTab(tabs, tab, current, currTabIdx);
-+        }
-+    }
-+}
++        addOpen(openTabs[(index - step + count) % count]);
+     }
+ }
  
- void CommandPaletteWnd::CollectToc(MainWindow* mainWin) {
-     toc.Reset();

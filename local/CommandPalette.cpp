@@ -2,6 +2,7 @@
    License: Simplified BSD (see COPYING.BSD) */
 
 #include "base/Base.h"
+#include <algorithm>
 
 #include "base/Pixmap.h"
 #include "base/Win.h"
@@ -1718,40 +1719,72 @@ void CommandPaletteWnd::CollectTabsMru(MainWindow* mainWin, WindowTab* currTab) 
 void CommandPaletteWnd::CollectRecentPdfTabs(MainWindow* mainWin) {
     WindowTab* current = mainWin->CurrentTab();
     int limit = limitValue(gSettings->recentPdfTabLimit, 0, 100);
+    auto openTabs = mainWin->Tabs();
+    Vec<Str> seen;
+    if (current && current->filePath) {
+        VecAppend(seen, current->filePath);
+    }
+    auto alreadyListed = [&](Str path) {
+        for (Str previous : seen) {
+            if (str::EqI(previous, path)) return true;
+        }
+        return false;
+    };
+    auto addOpen = [&](WindowTab* tab) {
+        if (len(tab->filePath) == 0 || tab->loadState == WindowTab::LoadState::Error || alreadyListed(tab->filePath)) return;
+        EngineBase* engine = tab->GetEngine();
+        if (engine ? EngineMupdfIsPdf(engine) : GuessFileTypeFromName(tab->filePath, true) == FileType::PDF) {
+            AppendTab(tabs, tab, current, currTabIdx);
+            VecAppend(seen, tab->filePath);
+        }
+    };
+
+    // Merge closed documents with restored tabs using the time of the last actual view.
+    Vec<FileState*> recent;
+    if (SettingsRememberOpenedFiles() && gSettings->fileStates) {
+        for (FileState* state : *gSettings->fileStates) {
+            if (state->lastOpenedUtc && GuessFileTypeFromName(state->filePath, true) == FileType::PDF) {
+                VecAppend(recent, state);
+            }
+        }
+    }
+    if (len(recent) > 1) {
+        std::stable_sort(recent.begin(), recent.end(), [](FileState* a, FileState* b) {
+            return str::Cmp(a->lastOpenedUtc, b->lastOpenedUtc) > 0;
+        });
+    }
+    for (FileState* state : recent) {
+        if (len(tabs) >= limit) return;
+        Str pathName = state->filePath;
+        if (alreadyListed(pathName)) continue;
+        WindowTab* open = nullptr;
+        for (WindowTab* tab : openTabs) {
+            if (str::EqI(tab->filePath, pathName)) {
+                open = tab;
+                break;
+            }
+        }
+        if (open) {
+            addOpen(open);
+        } else if (file::Exists(pathName)) {
+            ItemDataCP data;
+            data.filePath = pathName;
+            tabs.Append(path::GetBaseNameTemp(pathName), data);
+            VecAppend(seen, pathName);
+        }
+    }
+    // Retain the in-memory switcher when history is disabled or unavailable.
     auto* history = mainWin->tabSelectionHistory;
     if (history) {
         for (int i = len(*history) - 1; i >= 0 && len(tabs) < limit; i--) {
             WindowTab* tab = (*history)[i];
-            if (tab != current && mainWin->GetTabIdx(tab) >= 0 && EngineMupdfIsPdf(tab->GetEngine())) {
-                AppendTab(tabs, tab, current, currTabIdx);
-            }
+            if (mainWin->GetTabIdx(tab) >= 0) addOpen(tab);
         }
     }
-    // Fill the remaining slots with open PDFs, including unloaded tabs restored
-    // from the previous session. Keep the recorded visit order first.
-    auto openTabs = mainWin->Tabs();
     int count = len(openTabs);
-    int currentIndex = mainWin->GetTabIdx(current);
-    int historyCount = len(tabs);
+    int index = mainWin->GetTabIdx(current);
     for (int step = 1; step < count && len(tabs) < limit; step++) {
-        WindowTab* tab = openTabs[(currentIndex - step + count) % count];
-        bool alreadyAdded = false;
-        for (int i = 0; i < historyCount; i++) {
-            if (tabs.AtData(i)->tab == tab) {
-                alreadyAdded = true;
-                break;
-            }
-        }
-        if (tab == current || alreadyAdded) {
-            continue;
-        }
-        EngineBase* engine = tab->GetEngine();
-        bool isPdf = engine ? EngineMupdfIsPdf(engine)
-                            : tab->tabState && tab->loadState != WindowTab::LoadState::Error &&
-                                  GuessFileTypeFromName(tab->filePath, true) == FileType::PDF;
-        if (isPdf) {
-            AppendTab(tabs, tab, current, currTabIdx);
-        }
+        addOpen(openTabs[(index - step + count) % count]);
     }
 }
 

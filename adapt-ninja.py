@@ -66,7 +66,8 @@ for path in dst.glob("*.ninja"):
             s = s.replace("../../src/shared/" + name, str(repo_root / "local" / name))
         s = s.replace("../../src/shared/FavoritesCommon.cpp", str(repo_root / "local/shared/FavoritesCommon.cpp"))
         for name in ("SumatraPDF.cpp", "Settings.cpp", "Menu.cpp", "TableOfContents.cpp",
-                     "AddFavoriteDialog.cpp", "SidebarPanel.cpp", "CommandPalette.cpp", "Tabs.cpp"):
+                     "AddFavoriteDialog.cpp", "SidebarPanel.cpp", "CommandPalette.cpp", "Tabs.cpp",
+                     "NavFilesInFolder.cpp"):
             s = s.replace("../../src/" + name, str(repo_root / "local" / name))
         libdirs = [tools / "sdk/crt/lib/x86_64", tools / "sdk/sdk/lib/ucrt/x86_64", tools / "sdk/sdk/lib/um/x86_64"]
         def normalize_libs(match):

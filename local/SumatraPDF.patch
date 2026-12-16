@@ -135,8 +135,8 @@
 +    SYSTEMTIME now{};
 +    GetSystemTime(&now);
 +    str::ReplaceWithCopy(&ds->lastOpenedUtc,
-+                         fmt("%04u-%02u-%02uT%02u:%02u:%02uZ", now.wYear, now.wMonth, now.wDay,
-+                             now.wHour, now.wMinute, now.wSecond));
++                         fmt("%04u-%02u-%02uT%02u:%02u:%02u.%03uZ", now.wYear, now.wMonth, now.wDay,
++                             now.wHour, now.wMinute, now.wSecond, now.wMilliseconds));
 +    ScheduleSaveSettings();
 +}
 +
@@ -218,7 +218,22 @@
  
      if (tab->loadState == WindowTab::LoadState::LoadedPending) {
          LoadArgs* args = tab->pendingLoadArgs;
-@@ -8015,6 +8118,28 @@
+@@ -6814,6 +6917,14 @@
+         return;
+     }
+     path = chosen;
++
++    MarkdownModel* md = tab->AsMarkdown();
++    if (len(pathToDelete) == 0 && md && !md->isHtml) {
++        LoadArgs args(path, win);
++        args.activateExisting = true;
++        StartLoadDocument(&args);
++        return;
++    }
+ 
+     // with pathToDelete the caller wants the old file deleted once the new one
+     // loaded, which only the load path does
+@@ -8015,6 +8126,28 @@
      dm->SetScrollState(state);
  }
  
@@ -247,7 +262,7 @@
  static void ToggleTrimEmptyMargins(MainWindow* win) {
      DisplayModel* dm = win->AsFixed();
      if (!dm) {
-@@ -9657,11 +9782,23 @@
+@@ -9657,11 +9790,23 @@
              }
          }
      }
@@ -272,7 +287,7 @@
              }
          }
      }
-@@ -10561,6 +10698,19 @@
+@@ -10561,6 +10706,19 @@
  static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
      int cmdId = LOWORD(wp);
      int invokedCmdId = cmdId;
@@ -292,7 +307,7 @@
      bool isAnnotationPlacementCommit = HIWORD(wp) == kAnnotationPlacementCommandCode;
  
      if (cmdId >= 0xF000) {
-@@ -10779,6 +10929,75 @@
+@@ -10779,6 +10937,75 @@
          case CmdShowGeneratedHTML:
              ShowGeneratedMarkdownHtml(win);
              break;
@@ -368,7 +383,7 @@
  
          case CmdOpenPrevFileInFolder:
          case CmdOpenNextFileInFolder:
-@@ -11143,6 +11362,16 @@
+@@ -11143,6 +11370,16 @@
  
          case CmdShowWholePages:
              ShowWholePages(win);
@@ -385,7 +400,7 @@
              break;
  
          case CmdToggleReadColumns:
-@@ -14290,6 +14519,14 @@
+@@ -14290,6 +14527,14 @@
              if (!win) {
                  break;
              }
@@ -400,7 +415,7 @@
              // the canvas never has focus, so the wheel arrives here. Home is not
              // a loaded document, but the list still scrolls (#6462)
              if (win->IsCurrentTabAbout()) {
-@@ -15025,6 +15262,9 @@
+@@ -15025,6 +15270,9 @@
             key == VK_PRIOR || key == VK_NEXT;
  }
  
@@ -410,7 +425,7 @@
  static bool MaybeTranslateAccelerator(MSG& msg) {
      // TODO: why mouse events?
      bool doAccels = ((msg.message >= WM_KEYFIRST && msg.message <= WM_KEYLAST) ||
-@@ -15184,6 +15424,9 @@
+@@ -15184,6 +15432,9 @@
      if (TranslateAcceleratorW(hwndAccel, accels, &msg)) {
          return true;
      }
@@ -420,7 +435,7 @@
      if (isChordKey) {
          gIgnoreRepeatKey = 0;
      }
-@@ -15227,10 +15470,74 @@
+@@ -15227,10 +15478,74 @@
      ResetTempArena();
  }
  
@@ -495,7 +510,7 @@
          if (PreTranslateMessage(msg)) {
              continue;
          }
-@@ -15243,9 +15550,16 @@
+@@ -15243,9 +15558,16 @@
          }
          TranslateMessage(&msg);
          DispatchMessage(&msg);
@@ -514,7 +529,7 @@
      return (int)msg.wParam;
  }
  
-@@ -17294,6 +17608,9 @@
+@@ -17294,6 +17616,9 @@
      }
  
      if (restoreSession) {
@@ -524,7 +539,7 @@
          // each window goes back to the virtual desktop it was on (#6271)
          ISumatraVirtualDesktopManager* vdm = CreateVirtualDesktopManager();
          MainWindow* winOnCurrentDesktop = nullptr;
-@@ -17374,6 +17691,7 @@
+@@ -17374,6 +17699,7 @@
              MoveWindowToVirtualDesktop(vdm, hwndFrame, desktopId);
              bool onCurrentDesktop = IsWindowOnCurrentDesktop(vdm, hwndFrame);
              if (!IsMainWindowValid(win) || sessionGen != gInitialSessionDataGen) {
@@ -532,7 +547,7 @@
                  logf("WinMain: window closed or session re-saved while restoring, stopping\n");
                  if (!IsMainWindowValid(win)) {
                      win = nullptr;
-@@ -17396,6 +17714,12 @@
+@@ -17396,6 +17722,12 @@
          if (vdm) {
              vdm->Release();
          }
@@ -545,7 +560,7 @@
          // the last window shown took the foreground; if it went to another
          // desktop, a window that stayed gets it and the cmd-line files instead
          if (winOnCurrentDesktop && winOnCurrentDesktop != win && IsMainWindowValid(winOnCurrentDesktop)) {
-@@ -17471,6 +17795,12 @@
+@@ -17471,6 +17803,12 @@
      }
  
      gIsStartup = false;
@@ -558,7 +573,7 @@
  
      if (len(flags.fileNames) > 0 && !win) {
          // failed to create any window, even though there
-@@ -17568,7 +17898,15 @@
+@@ -17568,7 +17906,15 @@
          StartUiHangDetector();
      }
  

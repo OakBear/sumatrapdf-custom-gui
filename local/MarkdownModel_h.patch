@@ -22,7 +22,7 @@
      // true when displaying .html/.htm files: they are served to the browser raw
      // instead of being rendered from markdown, and the sibling TOC scans .html
      bool isHtml = false;
-@@ -48,8 +56,15 @@
+@@ -48,8 +56,16 @@
      // set while opening a document a link points at is queued on the UI thread
      MarkdownLaunchTask* launchTask = nullptr;
      Arena* poolAlloc = nullptr;
@@ -33,6 +33,7 @@
 +    void RebuildTocAsync();
 +    void ReloadContent(bool rebuildToc = true);
 +    void OnReaderState(int words, int readMin, int scrollPct, int headingIdx);
++    void QueueDocumentOpen(Str path, Str dest = {}, bool newWindow = false, bool revealOnly = false);
 +    void OnWorkspaceOpenFile(Str path, Str mode);
 +    void OnWorkspaceSetPref(Str key, Str val);
      void SetToc(TocTree*);

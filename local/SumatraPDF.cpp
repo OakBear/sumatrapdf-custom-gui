@@ -3436,8 +3436,8 @@ static void RememberTabViewed(WindowTab* tab, bool duringStartup = false) {
     SYSTEMTIME now{};
     GetSystemTime(&now);
     str::ReplaceWithCopy(&ds->lastOpenedUtc,
-                         fmt("%04u-%02u-%02uT%02u:%02u:%02uZ", now.wYear, now.wMonth, now.wDay,
-                             now.wHour, now.wMinute, now.wSecond));
+                         fmt("%04u-%02u-%02uT%02u:%02u:%02u.%03uZ", now.wYear, now.wMonth, now.wDay,
+                             now.wHour, now.wMinute, now.wSecond, now.wMilliseconds));
     ScheduleSaveSettings();
 }
 
@@ -6917,6 +6917,14 @@ void OpenNextPrevFileInFolder(MainWindow* win, bool forward, Str pathToDelete) {
         return;
     }
     path = chosen;
+
+    MarkdownModel* md = tab->AsMarkdown();
+    if (len(pathToDelete) == 0 && md && !md->isHtml) {
+        LoadArgs args(path, win);
+        args.activateExisting = true;
+        StartLoadDocument(&args);
+        return;
+    }
 
     // with pathToDelete the caller wants the old file deleted once the new one
     // loaded, which only the load path does

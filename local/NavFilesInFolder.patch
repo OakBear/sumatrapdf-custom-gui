@@ -1,0 +1,30 @@
+--- a/src/NavFilesInFolder.cpp
++++ b/src/NavFilesInFolder.cpp
+@@ -26,6 +26,7 @@
+ #include "SumatraConfig.h"
+ #include "AppSettings.h"
+ #include "MainWindow.h"
++#include "MarkdownModel.h"
+ #include "WindowTab.h"
+ #include "SumatraPDF.h"
+ #include "Theme.h"
+@@ -40,7 +41,8 @@
+ 
+ // A modeless directory browser listing sub-directories and files SumatraPDF
+ // can open (judged by extension). Enter / double-click replaces the document
+-// in the current tab or descends into a directory; Ctrl + Enter / Ctrl +
++// in the current tab (or opens a separate tab from Markdown) or descends into
++// a directory. Ctrl + Enter / Ctrl +
+ // double-click switches to the tab already showing the file or opens it in a
+ // new tab; ".." goes one directory up. Back / Forward walk the folders visited
+ // in this session, Up goes to the parent, Home lists the drives and Explorer's
+@@ -735,7 +737,8 @@
+         return;
+     }
+ 
+-    if (inNewTab) {
++    MarkdownModel* md = mainWin->AsMarkdown();
++    if (inNewTab || (md && !md->isHtml)) {
+         WindowTab* existing = FindTabByFilePath(path);
+         if (existing) {
+             SelectTabInWindow(existing);

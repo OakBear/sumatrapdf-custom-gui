@@ -98,6 +98,7 @@ static void UpdateTabTitle(WindowTab* tab) {
     }
     win->tabsCtrl->SetTextAndTooltip(idx, title, tooltip);
     if (mdChanged) {
+        win->tabsCtrl->RebuildTabCtrls();
         win->tabsCtrl->LayoutTabs();
         win->tabsCtrl->ScheduleRepaint();
     }
@@ -141,6 +142,8 @@ void UpdateTabWidth(MainWindow* win) {
         HWND hwnd = win->tabsCtrl->hwnd ? win->tabsCtrl->hwnd : win->hwndFrame;
         win->tabsCtrl->tabDefaultDx = DpiScale(gSettings->tabWidth);
         win->tabsCtrl->equalWidth = gSettings->tabsEqualWidth;
+        win->tabsCtrl->currentTabPerType = gSettings->currentTabPerType;
+        win->tabsCtrl->tabSlotsPerType = std::max(1, gSettings->tabSlotsPerType);
     }
     // Lay out only when the bar stays visible. Hiding it right after
     // TabCtrl_SetItemSize invalidated the control leaves a pending WM_PAINT for
@@ -398,9 +401,46 @@ void CloseAllTabs(MainWindow* win) {
 }
 
 // TODO: add "Move to another window" sub-menu
+static void ApplyTabLayoutSettings() {
+    for (MainWindow* win : gWindows) {
+        if (win->tabsCtrl) {
+            UpdateTabWidth(win);
+            win->tabsCtrl->ScheduleRepaint();
+        }
+    }
+    ScheduleSaveSettings();
+}
+
+static void ShowTabSlotMenu(MainWindow* win, Point pt) {
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+    AppendMenuW(menu, MF_STRING | MF_DISABLED, 0, L"每种类型的标签位 / Tabs per type");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    for (int count = 1; count <= 8; count++) {
+        WCHAR label[] = L"&1";
+        label[1] = (WCHAR)(L'0' + count);
+        UINT flags = MF_STRING;
+        if (win->tabsCtrl->tabSlotsPerType == count) flags |= MF_CHECKED;
+        AppendMenuW(menu, flags, count, label);
+    }
+    int count = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_RIGHTALIGN, pt.x, pt.y, 0,
+                               win->hwndFrame, nullptr);
+    DestroyMenu(menu);
+    if (count > 0 && IsMainWindowValidAndNotClosing(win)) {
+        gSettings->tabSlotsPerType = count;
+        gSettings->currentTabPerType = true;
+        ApplyTabLayoutSettings();
+    }
+}
+
 static void TabsContextMenu(TabsCtrl* tabsCtrl, VirtMouseEvent* ev) {
     MainWindow* win = FindMainWindowByHwnd(tabsCtrl->hwnd);
     if (!win) {
+        return;
+    }
+    if (tabsCtrl->IsOverLayoutButton(ev->ptWindow)) {
+        ev->didHandle = true;
+        ShowTabSlotMenu(win, HwndClientToScreen(tabsCtrl->hwnd, ev->ptWindow));
         return;
     }
     TabsCtrl::MouseState tabState = tabsCtrl->TabStateFromMousePosition(ev->ptWindow);
@@ -603,6 +643,11 @@ static void CollectTabListOrder(MainWindow* win, Vec<int>* order) {
     }
 }
 
+static void ToggleCurrentTabPerType(MainWindow*) {
+    gSettings->currentTabPerType = !gSettings->currentTabPerType;
+    ApplyTabLayoutSettings();
+}
+
 void CreateTabbar(MainWindow* win) {
     if (win->frameDpi > 0) {
         DpiSet(win->frameDpi, win->frameDpi);
@@ -622,6 +667,9 @@ void CreateTabbar(MainWindow* win) {
     tabsCtrl->onSelectionChanged = MkFunc1(MainWindowTabSelectionChanged, win);
     tabsCtrl->onContextMenu = MkFunc1(TabsContextMenu, tabsCtrl);
     tabsCtrl->onTabMigration = MkFunc1(MainWindowTabMigration, win);
+    tabsCtrl->currentTabPerType = gSettings->currentTabPerType;
+    tabsCtrl->tabSlotsPerType = std::max(1, gSettings->tabSlotsPerType);
+    tabsCtrl->onToggleCurrentTabPerType = MkFunc0<MainWindow>(ToggleCurrentTabPerType, win);
     tabsCtrl->onTabListOrder = MkFunc1(CollectTabListOrder, win);
     tabsCtrl->onPlusClick = MkFunc0<MainWindow>(OnTabsPlusClick, win);
     tabsCtrl->Create(args);

@@ -1683,9 +1683,9 @@ R"JS(
     if (upBtn) { upBtn.title = "\u4e0a\u7ea7\u76ee\u5f55"; }
     if (homeBtn) { homeBtn.title = "\u56de\u5230\u5f53\u524d\u6587\u4ef6\u76ee\u5f55"; }
     if (refreshBtn) { refreshBtn.title = "\u5237\u65b0\u76ee\u5f55"; }
-    dirPathEl.placeholder = "\u8f93\u5165\u76ee\u5f55\u8def\u5f84";
+    dirPathEl.placeholder = "\u8f93\u5165\u6587\u4ef6\u6216\u76ee\u5f55\u8def\u5f84";
     dirPathEl.setAttribute("aria-label", dirPathEl.placeholder);
-    dirForm.querySelector("button").title = "\u8df3\u8f6c\u5230\u76ee\u5f55";
+    dirForm.querySelector("button").title = "\u6253\u5f00\u6587\u4ef6\u6216\u8fdb\u5165\u76ee\u5f55";
     if (filterInput) { filterInput.placeholder = "\u7b5b\u9009\u6587\u4ef6..."; }
     if (mdOnlyBtn) {
       mdOnlyBtn.textContent = "MD";
@@ -1960,11 +1960,12 @@ R"JS(
       filesListEl.replaceChildren(fragment);
     }
 
-    function loadDir(dirPath) {
+    function loadDir(dirPath, fromInput) {
       if (activeRequest) { activeRequest.abort(); }
       var request = new AbortController();
       activeRequest = request;
-      var url = "https://sumatrapdf.markdown/_md_api/list/" + encodeURIComponent(dirPath || "") + ".json";
+      var route = fromInput ? "path/" + encodeURIComponent(curDir) + "/" : "list/";
+      var url = "https://sumatrapdf.markdown/_md_api/" + route + encodeURIComponent(dirPath || "") + ".json";
       dirStatusEl.textContent = "\u6b63\u5728\u52a0\u8f7d\u2026";
       filesListEl.setAttribute("aria-busy", "true");
       dirPathEl.removeAttribute("aria-invalid");
@@ -1974,6 +1975,12 @@ R"JS(
         return r.json();
       }).then(function (data) {
         if (activeRequest !== request) { return; }
+        if (fromInput && data.openFile) {
+          dirPathEl.value = curDir;
+          dirStatusEl.textContent = "";
+          notifyHost("mdOpenFile", [data.openFile, "tab"]);
+          return;
+        }
         if (!data.dir || !Array.isArray(data.entries)) { throw new Error("Invalid directory response"); }
         var dirChanged = data.dir !== curDir;
         curDir = data.dir;
@@ -1995,7 +2002,8 @@ R"JS(
       }).catch(function () {
         if (activeRequest !== request) { return; }
         dirPathEl.setAttribute("aria-invalid", "true");
-        dirStatusEl.textContent = "\u65e0\u6cd5\u6253\u5f00\u76ee\u5f55" + (dirPath ? " \u00b7 " + dirPath : "");
+        var message = fromInput ? "\u65e0\u6cd5\u6253\u5f00\u6b64\u8def\u5f84" : "\u65e0\u6cd5\u6253\u5f00\u76ee\u5f55";
+        dirStatusEl.textContent = message + (dirPath ? " \u00b7 " + dirPath : "");
       }).finally(function () {
         if (activeRequest === request) {
           activeRequest = null;
@@ -2006,19 +2014,19 @@ R"JS(
 
     dirForm.addEventListener("submit", function (e) {
       e.preventDefault();
-      var target = dirPathEl.value.trim().replace(/\//g, "\\").replace(/^"(.*)"$/, "$1");
-      if (!target) { return; }
-      if (/^[A-Za-z]:$/.test(target)) { target += "\\"; }
-      if (!/^(?:[A-Za-z]:\\|\\\\)/.test(target) && curDir) {
-        target = curDir + (curDir.endsWith("\\") ? "" : "\\") + target;
-      }
-      loadDir(target);
+      var target = dirPathEl.value.trim();
+      if (target) { loadDir(target, true); }
     });
     dirPathEl.addEventListener("keydown", function (e) {
       if (e.key === "Escape") {
+        if (activeRequest) {
+          activeRequest.abort();
+          activeRequest = null;
+          filesListEl.setAttribute("aria-busy", "false");
+        }
         dirPathEl.value = curDir;
         dirPathEl.removeAttribute("aria-invalid");
-        if (!activeRequest) { dirStatusEl.textContent = ""; }
+        dirStatusEl.textContent = "";
       }
     });
 

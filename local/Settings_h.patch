@@ -1,5 +1,5 @@
---- /tmp/sumatra-work-20261209/sumatrapdf/src/Settings.h	2026-11-06 21:32:22.000000000 +0800
-+++ /cluster/home/it_stu107/for_antigravity/sumatrapdf-markdown-20261209/repo/local/Settings.h	2026-12-09 11:33:20.000000000 +0800
+--- a/src/Settings.h
++++ b/src/Settings.h
 @@ -364,6 +364,11 @@
      // part of every page that is shown, set with CmdTrimPagesToSelection;
      // all zeros shows whole pages
@@ -58,16 +58,18 @@
  };
  
  // customization options for HTML UI. If UseFixedPageUI is true, MuPDF
-@@ -1111,6 +1137,8 @@
+@@ -1111,6 +1137,10 @@
      // if true, all tabs are equally wide. If false, a tab is as wide as
      // its file name needs, up to TabWidth
      bool tabsEqualWidth;
++    bool currentTabPerType;
++    int tabSlotsPerType;
 +    // maximum previous PDFs shown by Alt+Y (0 disables the shortcut, maximum 100)
 +    int recentPdfTabLimit;
      // if both the favorites and the bookmarks part of the sidebar are
      // visible, this is the height of the bookmarks (table of contents)
      // part, in screen pixels
-@@ -1436,7 +1464,7 @@
+@@ -1436,7 +1466,7 @@
  struct StructInfo;
  extern const StructInfo gFavoriteInfo;
  extern const StructInfo gFileEBookUIInfo;
