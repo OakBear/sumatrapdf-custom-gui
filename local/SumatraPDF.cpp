@@ -3420,6 +3420,34 @@ static void DeleteOrphanedController(MainWindow* win, DocController*& ctrl) {
 }
 
 extern bool gRestoringSessionSnapshot;
+void ScheduleDocumentSettingsSave();
+
+static void OpenDiskHousekeepingThread(char* pathUtf8) {
+    HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    bool comInited = SUCCEEDED(hr);
+    if (pathUtf8) {
+        Str path(pathUtf8);
+        if (comInited || hr == RPC_E_CHANGED_MODE) {
+            AddPathToRecentDocs(path);
+        }
+        file::DeleteZoneIdentifier(path);
+    }
+    free(pathUtf8);
+    if (comInited) {
+        CoUninitialize();
+    }
+}
+
+static void ScheduleOpenDiskHousekeeping(Str fullPath) {
+    if (len(fullPath) == 0) {
+        return;
+    }
+    char* owned = str::Dup(fullPath).s;
+    if (!owned) {
+        return;
+    }
+    RunAsync(MkFunc0(OpenDiskHousekeepingThread, owned), StrL("OpenDiskHousekeeping"));
+}
 
 // Record actual views for the tab list, without creating history for transient tabs.
 static void RememberTabViewed(WindowTab* tab, bool duringStartup = false) {
@@ -3438,7 +3466,7 @@ static void RememberTabViewed(WindowTab* tab, bool duringStartup = false) {
     str::ReplaceWithCopy(&ds->lastOpenedUtc,
                          fmt("%04u-%02u-%02uT%02u:%02u:%02u.%03uZ", now.wYear, now.wMonth, now.wDay,
                              now.wHour, now.wMinute, now.wSecond, now.wMilliseconds));
-    ScheduleSaveSettings();
+    ScheduleDocumentSettingsSave();
 }
 
 MainWindow* LoadDocumentFinish(LoadArgs* args) {
@@ -3632,18 +3660,16 @@ MainWindow* LoadDocumentFinish(LoadArgs* args) {
         // TODO: this seems to save the state of file that we just opened
         // add a way to skip saving currTab?
         if (!args->noSavePrefs) {
-            ScheduleSaveSettings();
+            ScheduleDocumentSettingsSave();
         }
     }
 
     // Add the file also to Windows' recently used documents (this doesn't
-    // happen automatically on drag&drop, reopening from history, etc.)
+    // happen automatically on drag&drop, reopening from history, etc.) and
+    // remove Zone.Identifier off the UI thread so shell/NTFS I/O never stalls
+    // the first paint.
     if (CanAccessDisk() && !gPluginMode && !IsStressTesting() && !skipHistory) {
-        AddPathToRecentDocs(fullPath);
-
-        // Remove Zone.Identifier (Mark of the Web) so that Windows Explorer
-        // will show previews/thumbnails for this file without security warnings
-        file::DeleteZoneIdentifier(fullPath);
+        ScheduleOpenDiskHousekeeping(fullPath);
     }
 
     return win;
@@ -3917,6 +3943,9 @@ static void LoadDocumentAsyncFinish(LoadDocumentAsyncData* d) {
         UpdateTabIsError(tab);
         tab->pendingLoadArgs = args;
         d->args = nullptr;
+        if (!args->noSavePrefs && !args->skipHistory && SettingsRememberOpenedFiles()) {
+            ScheduleDocumentSettingsSave();
+        }
         args->onFinished.Call(true);
         return;
     }
@@ -14204,6 +14233,8 @@ static void ApplyEmbeddedWindowChrome(MainWindow* win) {
     ScheduleUiUpdate(win, kUiForceRelayout | kUiToolbarDirty | kUiTabsDirty);
 }
 
+static constexpr UINT kQueryPdfReuse = WM_APP + 0x522;
+
 static LRESULT CALLBACK WndProcSumatraFrame(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     DpiScope dpiScope(hwnd);
     MainWindow* win = FindMainWindowByHwnd(hwnd);
@@ -14612,6 +14643,9 @@ static LRESULT CALLBACK WndProcSumatraFrame(HWND hwnd, UINT msg, WPARAM wp, LPAR
             return OnDDERequest(hwnd, wp, lp);
         case WM_DDE_TERMINATE:
             return OnDDETerminate(hwnd, wp, lp);
+
+        case kQueryPdfReuse:
+            return win && gSettings && gSettings->reuseInstance && !gPluginMode && !gForTesting;
 
         case WM_COPYDATA:
             return OnCopyData(hwnd, wp, lp);
@@ -15109,7 +15143,9 @@ static HWND FindExistingSumatraProcessHwnd(HANDLE* hMutex, bool* openInNewWindow
     u32 hash = MurmurHash2(combinedPath);
     TempStr mapId = fmt("SumatraPDF-%08x", hash);
 
-    int retriesLeft = 3;
+    // A probe before normal startup must never claim the instance mapping.
+    bool probeOnly = !hMutex;
+    int retriesLeft = probeOnly ? 0 : 3;
     HANDLE hMap = nullptr;
     HWND hwnd = nullptr;
     DWORD prevProcId = 0;
@@ -15118,13 +15154,17 @@ static HWND FindExistingSumatraProcessHwnd(HANDLE* hMutex, bool* openInNewWindow
     DWORD lastErr = 0;
 Retry:
     // use a memory mapping containing a process id as mutex
-    hMap = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(DWORD), CWStrTemp(mapId));
+    if (probeOnly) {
+        hMap = OpenFileMappingW(FILE_MAP_READ, FALSE, CWStrTemp(mapId));
+    } else {
+        hMap = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(DWORD), CWStrTemp(mapId));
+    }
     if (!hMap) {
         goto Error;
     }
     lastErr = GetLastError();
-    hasPrevInst = (lastErr == ERROR_ALREADY_EXISTS);
-    procId = (DWORD*)MapViewOfFile(hMap, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(DWORD));
+    hasPrevInst = probeOnly || (lastErr == ERROR_ALREADY_EXISTS);
+    procId = (DWORD*)MapViewOfFile(hMap, probeOnly ? FILE_MAP_READ : FILE_MAP_ALL_ACCESS, 0, 0, sizeof(DWORD));
     if (!procId) {
         CloseHandle(hMap);
         hMap = nullptr;
@@ -17055,6 +17095,75 @@ static void InstallSumatraCrashHandler(bool localOnly) {
     CaptureSettings();
 }
 
+static UINT_PTR gDeferredStartupTasksTimer = 0;
+
+static void CALLBACK OnDeferredStartupTasksTimer(HWND, UINT, UINT_PTR id, DWORD) {
+    if (id != gDeferredStartupTasksTimer) {
+        return;
+    }
+    KillTimer(nullptr, gDeferredStartupTasksTimer);
+    gDeferredStartupTasksTimer = 0;
+    DetectExternalViewers();
+    ReRegisterFileAssociations();
+    LogNonDefaultRegisteredExtensions();
+}
+
+// Explorer's plain document launch (with optional -appdata) needs neither a
+// second crash handler nor a second settings load. Leave all other flags to
+// normal startup.
+static bool TryForwardPdfs(Flags& flags) {
+    int count = len(flags.fileNames);
+    if (!count || !IsSimpleOpenCase(flags, true) || IsInstallerAndNamedAsSuch() || IsRunningTool()) {
+        return false;
+    }
+    int argc = 0;
+    WCHAR** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) {
+        return false;
+    }
+    int fileIdx = 0;
+    bool seenAppData = false;
+    bool plain = argc >= count + 1;
+    for (int i = 1; plain && i < argc; i++) {
+        TempStr arg = ToUtf8Temp(argv[i]);
+        if (!seenAppData && flags.appdataDir && i + 1 < argc && str::EqI(arg, StrL("-appdata"))) {
+            seenAppData = true;
+            plain = str::Eq(flags.appdataDir, ToUtf8Temp(argv[++i]));
+            continue;
+        }
+        if (fileIdx >= count || arg.len == 0 || arg.s[0] == '-') {
+            plain = false;
+            break;
+        }
+        plain = str::Eq(flags.fileNames[fileIdx++], arg);
+    }
+    LocalFree(argv);
+    if (!plain || fileIdx != count) {
+        return false;
+    }
+    if (flags.appdataDir) {
+        TempStr dir = path::NormalizeTemp(flags.appdataDir);
+        if (!dir::Exists(dir)) {
+            return false;
+        }
+        SetAppDataDir(dir);
+    }
+    bool newWindow = false;
+    HWND target = FindExistingSumatraProcessHwnd(nullptr, &newWindow);
+    DWORD_PTR reuse = 0;
+    if (!target || !SendMessageTimeoutW(target, kQueryPdfReuse, 0, 0, SMTO_ABORTIFHUNG, 1500, &reuse) || !reuse) {
+        return false;
+    }
+    if (count == 1) {
+        return SendOpenFileToExistingInstance(target, path::NormalizeTemp(flags.fileNames[0]), newWindow ? 2 : 0);
+    }
+    StrVec paths;
+    for (Str file : flags.fileNames) {
+        paths.Append(path::NormalizeTemp(file));
+    }
+    return SendOpenFilesToExistingInstance(target, paths, newWindow ? 2 : 0);
+}
+
 int APIENTRY WinMain(_In_ HINSTANCE /*hInstance*/, _In_opt_ HINSTANCE /*hPrevInstance*/, _In_ LPSTR /*lpCmdLine*/,
                      _In_ int /*nCmdShow*/) {
     int exitCode = 1; // by default it's error
@@ -17128,9 +17237,12 @@ int APIENTRY WinMain(_In_ HINSTANCE /*hInstance*/, _In_opt_ HINSTANCE /*hPrevIns
     // must precede InstallSumatraCrashHandler(): it needs to know whether we're
     // allowed to send the report at all
     InitializePolicies(flags.restrictedUse);
-    InstallSumatraCrashHandler(flags.forTesting || flags.controlPipeName);
-
     AutoOleUninitialize ole;
+    if (SUCCEEDED(ole.hr) && TryForwardPdfs(flags)) {
+        uitask::Destroy();
+        return 0;
+    }
+    InstallSumatraCrashHandler(flags.forTesting || flags.controlPipeName);
     if (FAILED(ole.hr)) {
         // the UI thread has to be an STA: PrintDlgEx, the shell file dialogs
         // and drag & drop all need one. Without it the Windows 11 unified print
@@ -17403,9 +17515,8 @@ int APIENTRY WinMain(_In_ HINSTANCE /*hInstance*/, _In_opt_ HINSTANCE /*hPrevIns
         }
     }
 
-    DetectExternalViewers();
-    ReRegisterFileAssociations();
-    LogNonDefaultRegisteredExtensions();
+    // Defer registry-heavy viewer/association checks until after the initial
+    // window is up (see gDeferredStartupTasksTimer before RunMessageLoop).
 
     gRenderCache = new RenderCache();
     gFindTabByEngine = FindTabByEngineForCache;
@@ -17510,7 +17621,7 @@ int APIENTRY WinMain(_In_ HINSTANCE /*hInstance*/, _In_opt_ HINSTANCE /*hPrevIns
         goto Exit;
     }
 
-    // only call FindExistingSumatraProcessHwnd() once
+    // Claim the mapping on normal startup, even if an earlier probe found no window.
     existingInstanceHwnd = FindExistingSumatraProcessHwnd(&hMutex, &openInNewWindow);
 
     if (flags.quickLook && existingInstanceHwnd && !gForTesting) {
@@ -17909,8 +18020,13 @@ ContinueOpenWindow:
     // Thread timer starts only after startup restoration is complete. It has no
     // window owner, so closing one window cannot cancel the session snapshot.
     {
+        gDeferredStartupTasksTimer = SetTimer(nullptr, 0, 500, OnDeferredStartupTasksTimer);
         UINT_PTR sessionTimer = SetTimer(nullptr, 0, 3 * 60 * 1000, OnSessionSnapshotTimer);
         exitCode = RunMessageLoop();
+        if (gDeferredStartupTasksTimer) {
+            KillTimer(nullptr, gDeferredStartupTasksTimer);
+            gDeferredStartupTasksTimer = 0;
+        }
         if (sessionTimer) {
             KillTimer(nullptr, sessionTimer);
         }

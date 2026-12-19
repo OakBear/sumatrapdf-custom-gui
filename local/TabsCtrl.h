@@ -8,6 +8,8 @@
 
 constexpr int kTabMinDx = 100;
 
+enum class TabLayout { SplitRecent, SplitAll, Unified };
+
 struct TabsCtrl;
 struct TabInfo;
 struct TabCtrl;
@@ -140,8 +142,8 @@ struct TabsCtrl : VirtCtrl {
     Func1<Vec<int>*> onTabListOrder;
     // must not change the tabs directly: that deletes the button being clicked
     Func0 onPlusClick;
-    Func0 onToggleCurrentTabPerType;
-    bool currentTabPerType = true;
+    Func0 onCycleTabLayout;
+    TabLayout tabLayout = TabLayout::SplitRecent;
     int tabSlotsPerType = 1;
     bool IsOverLayoutButton(Point pt);
 
@@ -192,6 +194,7 @@ struct TabsCtrl : VirtCtrl {
 
     void SetHighlighted(int idx);
 
+    void UpdateLayout(TabLayout mode, int slots);
     void LayoutTabs();
     void LayoutGroup(bool markdown, Rect area, const Vec<int>& visible);
     void ScheduleRepaint();

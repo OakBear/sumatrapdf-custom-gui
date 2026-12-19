@@ -437,7 +437,7 @@ void ParseMarkdownTocsParallel(StrVec& files, bool htmlMode, Vec<MarkdownFileToc
 
 static const char* kMarkdownPageCssBody = R"CSS(
 *, *::before, *::after { box-sizing: border-box; }
-html { scroll-behavior: smooth; }
+html { scroll-behavior: auto; }
 body {
   font-family: var(--md-font, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", Helvetica, Arial, sans-serif);
   font-size: var(--md-font-size, 16px);
@@ -1623,7 +1623,7 @@ static const char kMdReaderJs[] = R"JS(
         var top = el.offsetTop;
         var bot = top + el.offsetHeight;
         if (top < tocListEl.scrollTop || bot > tocListEl.scrollTop + tocListEl.clientHeight) {
-          el.scrollIntoView({ block: "nearest" });
+          el.scrollIntoView({ behavior: "instant", block: "nearest" });
         }
       }
     }
@@ -1772,7 +1772,8 @@ R"JS(
           btn.textContent = title;
           btn.title = title;
           btn.addEventListener("click", function () {
-            h.scrollIntoView({ behavior: "smooth", block: "start" });
+            h.scrollIntoView({ behavior: "instant", block: "start" });
+            reportReaderState();
           });
           tocListEl.appendChild(btn);
           tocButtons.push(btn);

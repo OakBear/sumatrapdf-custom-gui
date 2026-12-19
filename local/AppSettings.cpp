@@ -88,6 +88,9 @@ bool gRestoringSessionSnapshot = false;
 // coalesces ScheduleSaveSettings() onto one uitask; a sync SaveSettings()
 // clears it so a pending post becomes a no-op
 static bool gSaveSettingsPending = false;
+#if !defined(SUMATRA_NG)
+static UINT_PTR gDocumentSaveTimer = 0;
+#endif
 
 // last bytes we wrote (or loaded). Watcher reloads and SaveSettings() writes
 // are skipped when the file / serialized prefs still match this.
@@ -653,6 +656,17 @@ static void RememberSessionState() {
                 }
                 if (src) {
                     VecAppend(*windowState->tabStates, CloneTabState(src));
+                } else if ((tab->loadState == WindowTab::LoadState::LoadedPending ||
+                            tab->loadState == WindowTab::LoadState::Loading) &&
+                           !tab->skipHistory && !IsOpenCachePath(fp) && !path::IsEphemeralHostFile(fp)) {
+                    // A burst of opens can still be loading or waiting for
+                    // first activation on exit. Preserve it without forcing layout.
+                    FileState* saved = FileHistoryFindByPath(fp);
+                    FileState* defaults = saved ? nullptr : NewFileState(fp);
+                    VecAppend(*windowState->tabStates, NewTabState(saved ? saved : defaults));
+                    if (defaults) {
+                        DeleteFileState(defaults);
+                    }
                 }
                 continue;
             }
@@ -703,6 +717,12 @@ static void RememberSessionState() {
 // the list of recently opened documents in sync)
 // force: Open Settings File. -for-testing and exit skip every other save.
 static bool SaveSettings(bool force) {
+#if !defined(SUMATRA_NG)
+    if (gDocumentSaveTimer) {
+        KillTimer(nullptr, gDocumentSaveTimer);
+        gDocumentSaveTimer = 0;
+    }
+#endif
     gSaveSettingsPending = false;
     if (gRestoringSessionSnapshot) {
         return false;
@@ -822,6 +842,11 @@ static bool SaveSettings() {
 }
 
 static void SaveSettingsPosted() {
+#if !defined(SUMATRA_NG)
+    if (gDocumentSaveTimer) {
+        return;
+    }
+#endif
     if (!gSaveSettingsPending) {
         return;
     }
@@ -840,6 +865,30 @@ void ScheduleSaveSettings() {
     auto fn = MkFunc0Void(SaveSettingsPosted);
     uitask::Post(fn, "SaveSettings");
 }
+
+#if !defined(SUMATRA_NG)
+static void CALLBACK OnDocumentSaveTimer(HWND, UINT, UINT_PTR id, DWORD) {
+    if (id == gDocumentSaveTimer) {
+        FlushScheduledSaveSettings();
+    }
+}
+
+// Let WM_PAINT run before serializing the entire history and session. A burst
+// of tab changes shares one save, still flushed synchronously on exit.
+void ScheduleDocumentSettingsSave() {
+    if (gForTesting || gDontSaveSettings || !HasPermission(Perm::SavePreferences)) {
+        return;
+    }
+    if (gDocumentSaveTimer) {
+        KillTimer(nullptr, gDocumentSaveTimer);
+    }
+    gDocumentSaveTimer = SetTimer(nullptr, 0, 600, OnDocumentSaveTimer);
+    gSaveSettingsPending = true;
+    if (!gDocumentSaveTimer) {
+        uitask::Post(MkFunc0Void(SaveSettingsPosted), "SaveSettings");
+    }
+}
+#endif
 
 // Last-window close and process exit cannot wait for the uitask:
 // ShowWindow(SW_HIDE) can tear the window down first, and a fast

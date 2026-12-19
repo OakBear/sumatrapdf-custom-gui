@@ -114,11 +114,39 @@
      logf("ReloadDocument: %s, auto refresh: %d\n", path, (int)autoRefresh);
      auto timeStart = TimeGet();
  
-@@ -3381,10 +3419,51 @@
+@@ -3381,10 +3419,79 @@
      ctrl = nullptr;
  }
  
 +extern bool gRestoringSessionSnapshot;
++void ScheduleDocumentSettingsSave();
++
++static void OpenDiskHousekeepingThread(char* pathUtf8) {
++    HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
++    bool comInited = SUCCEEDED(hr);
++    if (pathUtf8) {
++        Str path(pathUtf8);
++        if (comInited || hr == RPC_E_CHANGED_MODE) {
++            AddPathToRecentDocs(path);
++        }
++        file::DeleteZoneIdentifier(path);
++    }
++    free(pathUtf8);
++    if (comInited) {
++        CoUninitialize();
++    }
++}
++
++static void ScheduleOpenDiskHousekeeping(Str fullPath) {
++    if (len(fullPath) == 0) {
++        return;
++    }
++    char* owned = str::Dup(fullPath).s;
++    if (!owned) {
++        return;
++    }
++    RunAsync(MkFunc0(OpenDiskHousekeepingThread, owned), StrL("OpenDiskHousekeeping"));
++}
 +
 +// Record actual views for the tab list, without creating history for transient tabs.
 +static void RememberTabViewed(WindowTab* tab, bool duringStartup = false) {
@@ -137,7 +165,7 @@
 +    str::ReplaceWithCopy(&ds->lastOpenedUtc,
 +                         fmt("%04u-%02u-%02uT%02u:%02u:%02u.%03uZ", now.wYear, now.wMonth, now.wDay,
 +                             now.wHour, now.wMinute, now.wSecond, now.wMilliseconds));
-+    ScheduleSaveSettings();
++    ScheduleDocumentSettingsSave();
 +}
 +
  MainWindow* LoadDocumentFinish(LoadArgs* args) {
@@ -166,7 +194,7 @@
  
      // it loaded, so it's no longer one of the files next/prev skips
      MarkFileOpenedOk(fullPath);
-@@ -3458,6 +3537,19 @@
+@@ -3458,6 +3565,19 @@
              return nullptr;
          }
          ReplaceDocumentInCurrentTab(args, args->ctrl, nullptr);
@@ -186,7 +214,7 @@
      }
  
      if (!IsMainWindowValidAndNotClosing(win)) {
-@@ -3496,6 +3588,11 @@
+@@ -3496,6 +3616,11 @@
          // asynchronously, so RestoreTabOnStartup can't do it after the load)
          SetTabState(currTab, args->tabState);
      }
@@ -198,7 +226,7 @@
      // forceReuse / targetTab loads skip CloseDocumentInCurrentTab, so the
      // previous document's watcher can still be set (e.g. open next file in
      // folder, multi-file open). Always drop it before re-subscribing.
-@@ -3524,6 +3621,11 @@
+@@ -3524,24 +3649,27 @@
      if (SettingsRememberOpenedFiles() && !skipHistory) {
          ReportIf(!str::Eq(fullPath, path));
          FileState* ds = FileHistoryMarkFileLoaded(fullPath);
@@ -210,7 +238,40 @@
          if (gSettings->showStartPage) {
              CreateThumbnailForFile(win, ds);
          }
-@@ -4398,6 +4500,7 @@
+         // TODO: this seems to save the state of file that we just opened
+         // add a way to skip saving currTab?
+         if (!args->noSavePrefs) {
+-            ScheduleSaveSettings();
++            ScheduleDocumentSettingsSave();
+         }
+     }
+ 
+     // Add the file also to Windows' recently used documents (this doesn't
+-    // happen automatically on drag&drop, reopening from history, etc.)
++    // happen automatically on drag&drop, reopening from history, etc.) and
++    // remove Zone.Identifier off the UI thread so shell/NTFS I/O never stalls
++    // the first paint.
+     if (CanAccessDisk() && !gPluginMode && !IsStressTesting() && !skipHistory) {
+-        AddPathToRecentDocs(fullPath);
+-
+-        // Remove Zone.Identifier (Mark of the Web) so that Windows Explorer
+-        // will show previews/thumbnails for this file without security warnings
+-        file::DeleteZoneIdentifier(fullPath);
++        ScheduleOpenDiskHousekeeping(fullPath);
+     }
+ 
+     return win;
+@@ -3815,6 +3943,9 @@
+         UpdateTabIsError(tab);
+         tab->pendingLoadArgs = args;
+         d->args = nullptr;
++        if (!args->noSavePrefs && !args->skipHistory && SettingsRememberOpenedFiles()) {
++            ScheduleDocumentSettingsSave();
++        }
+         args->onFinished.Call(true);
+         return;
+     }
+@@ -4398,6 +4529,7 @@
  
      win->currentTabTemp = tab;
      win->ctrl = tab->ctrl;
@@ -218,7 +279,7 @@
  
      if (tab->loadState == WindowTab::LoadState::LoadedPending) {
          LoadArgs* args = tab->pendingLoadArgs;
-@@ -6814,6 +6917,14 @@
+@@ -6814,6 +6946,14 @@
          return;
      }
      path = chosen;
@@ -233,7 +294,7 @@
  
      // with pathToDelete the caller wants the old file deleted once the new one
      // loaded, which only the load path does
-@@ -8015,6 +8126,28 @@
+@@ -8015,6 +8155,28 @@
      dm->SetScrollState(state);
  }
  
@@ -262,7 +323,7 @@
  static void ToggleTrimEmptyMargins(MainWindow* win) {
      DisplayModel* dm = win->AsFixed();
      if (!dm) {
-@@ -9657,11 +9790,23 @@
+@@ -9657,11 +9819,23 @@
              }
          }
      }
@@ -287,7 +348,7 @@
              }
          }
      }
-@@ -10561,6 +10706,19 @@
+@@ -10561,6 +10735,19 @@
  static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
      int cmdId = LOWORD(wp);
      int invokedCmdId = cmdId;
@@ -307,7 +368,7 @@
      bool isAnnotationPlacementCommit = HIWORD(wp) == kAnnotationPlacementCommandCode;
  
      if (cmdId >= 0xF000) {
-@@ -10779,6 +10937,75 @@
+@@ -10779,6 +10966,75 @@
          case CmdShowGeneratedHTML:
              ShowGeneratedMarkdownHtml(win);
              break;
@@ -383,7 +444,7 @@
  
          case CmdOpenPrevFileInFolder:
          case CmdOpenNextFileInFolder:
-@@ -11143,6 +11370,16 @@
+@@ -11143,6 +11399,16 @@
  
          case CmdShowWholePages:
              ShowWholePages(win);
@@ -400,7 +461,16 @@
              break;
  
          case CmdToggleReadColumns:
-@@ -14290,6 +14527,14 @@
+@@ -13967,6 +14233,8 @@
+     ScheduleUiUpdate(win, kUiForceRelayout | kUiToolbarDirty | kUiTabsDirty);
+ }
+ 
++static constexpr UINT kQueryPdfReuse = WM_APP + 0x522;
++
+ static LRESULT CALLBACK WndProcSumatraFrame(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+     DpiScope dpiScope(hwnd);
+     MainWindow* win = FindMainWindowByHwnd(hwnd);
+@@ -14290,6 +14558,14 @@
              if (!win) {
                  break;
              }
@@ -415,17 +485,59 @@
              // the canvas never has focus, so the wheel arrives here. Home is not
              // a loaded document, but the list still scrolls (#6462)
              if (win->IsCurrentTabAbout()) {
-@@ -15025,6 +15270,9 @@
+@@ -14367,6 +14643,9 @@
+             return OnDDERequest(hwnd, wp, lp);
+         case WM_DDE_TERMINATE:
+             return OnDDETerminate(hwnd, wp, lp);
++
++        case kQueryPdfReuse:
++            return win && gSettings && gSettings->reuseInstance && !gPluginMode && !gForTesting;
+ 
+         case WM_COPYDATA:
+             return OnCopyData(hwnd, wp, lp);
+@@ -14864,7 +15143,9 @@
+     u32 hash = MurmurHash2(combinedPath);
+     TempStr mapId = fmt("SumatraPDF-%08x", hash);
+ 
+-    int retriesLeft = 3;
++    // A probe before normal startup must never claim the instance mapping.
++    bool probeOnly = !hMutex;
++    int retriesLeft = probeOnly ? 0 : 3;
+     HANDLE hMap = nullptr;
+     HWND hwnd = nullptr;
+     DWORD prevProcId = 0;
+@@ -14873,13 +15154,17 @@
+     DWORD lastErr = 0;
+ Retry:
+     // use a memory mapping containing a process id as mutex
+-    hMap = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(DWORD), CWStrTemp(mapId));
++    if (probeOnly) {
++        hMap = OpenFileMappingW(FILE_MAP_READ, FALSE, CWStrTemp(mapId));
++    } else {
++        hMap = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(DWORD), CWStrTemp(mapId));
++    }
+     if (!hMap) {
+         goto Error;
+     }
+     lastErr = GetLastError();
+-    hasPrevInst = (lastErr == ERROR_ALREADY_EXISTS);
+-    procId = (DWORD*)MapViewOfFile(hMap, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(DWORD));
++    hasPrevInst = probeOnly || (lastErr == ERROR_ALREADY_EXISTS);
++    procId = (DWORD*)MapViewOfFile(hMap, probeOnly ? FILE_MAP_READ : FILE_MAP_ALL_ACCESS, 0, 0, sizeof(DWORD));
+     if (!procId) {
+         CloseHandle(hMap);
+         hMap = nullptr;
+@@ -15024,6 +15309,9 @@
+     return key == VK_LEFT || key == VK_RIGHT || key == VK_UP || key == VK_DOWN || key == VK_HOME || key == VK_END ||
             key == VK_PRIOR || key == VK_NEXT;
  }
- 
++
 +bool CommandPaletteHandleRecentPdfShortcut(const MSG& msg);
 +bool CommandPaletteStartRecentPdfShortcut(const MSG& msg);
-+
+ 
  static bool MaybeTranslateAccelerator(MSG& msg) {
      // TODO: why mouse events?
-     bool doAccels = ((msg.message >= WM_KEYFIRST && msg.message <= WM_KEYLAST) ||
-@@ -15184,6 +15432,9 @@
+@@ -15184,6 +15472,9 @@
      if (TranslateAcceleratorW(hwndAccel, accels, &msg)) {
          return true;
      }
@@ -435,7 +547,7 @@
      if (isChordKey) {
          gIgnoreRepeatKey = 0;
      }
-@@ -15227,10 +15478,74 @@
+@@ -15227,10 +15518,74 @@
      ResetTempArena();
  }
  
@@ -510,7 +622,7 @@
          if (PreTranslateMessage(msg)) {
              continue;
          }
-@@ -15243,9 +15558,16 @@
+@@ -15243,9 +15598,16 @@
          }
          TranslateMessage(&msg);
          DispatchMessage(&msg);
@@ -529,7 +641,119 @@
      return (int)msg.wParam;
  }
  
-@@ -17294,6 +17616,9 @@
+@@ -16733,6 +17095,75 @@
+     CaptureSettings();
+ }
+ 
++static UINT_PTR gDeferredStartupTasksTimer = 0;
++
++static void CALLBACK OnDeferredStartupTasksTimer(HWND, UINT, UINT_PTR id, DWORD) {
++    if (id != gDeferredStartupTasksTimer) {
++        return;
++    }
++    KillTimer(nullptr, gDeferredStartupTasksTimer);
++    gDeferredStartupTasksTimer = 0;
++    DetectExternalViewers();
++    ReRegisterFileAssociations();
++    LogNonDefaultRegisteredExtensions();
++}
++
++// Explorer's plain document launch (with optional -appdata) needs neither a
++// second crash handler nor a second settings load. Leave all other flags to
++// normal startup.
++static bool TryForwardPdfs(Flags& flags) {
++    int count = len(flags.fileNames);
++    if (!count || !IsSimpleOpenCase(flags, true) || IsInstallerAndNamedAsSuch() || IsRunningTool()) {
++        return false;
++    }
++    int argc = 0;
++    WCHAR** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
++    if (!argv) {
++        return false;
++    }
++    int fileIdx = 0;
++    bool seenAppData = false;
++    bool plain = argc >= count + 1;
++    for (int i = 1; plain && i < argc; i++) {
++        TempStr arg = ToUtf8Temp(argv[i]);
++        if (!seenAppData && flags.appdataDir && i + 1 < argc && str::EqI(arg, StrL("-appdata"))) {
++            seenAppData = true;
++            plain = str::Eq(flags.appdataDir, ToUtf8Temp(argv[++i]));
++            continue;
++        }
++        if (fileIdx >= count || arg.len == 0 || arg.s[0] == '-') {
++            plain = false;
++            break;
++        }
++        plain = str::Eq(flags.fileNames[fileIdx++], arg);
++    }
++    LocalFree(argv);
++    if (!plain || fileIdx != count) {
++        return false;
++    }
++    if (flags.appdataDir) {
++        TempStr dir = path::NormalizeTemp(flags.appdataDir);
++        if (!dir::Exists(dir)) {
++            return false;
++        }
++        SetAppDataDir(dir);
++    }
++    bool newWindow = false;
++    HWND target = FindExistingSumatraProcessHwnd(nullptr, &newWindow);
++    DWORD_PTR reuse = 0;
++    if (!target || !SendMessageTimeoutW(target, kQueryPdfReuse, 0, 0, SMTO_ABORTIFHUNG, 1500, &reuse) || !reuse) {
++        return false;
++    }
++    if (count == 1) {
++        return SendOpenFileToExistingInstance(target, path::NormalizeTemp(flags.fileNames[0]), newWindow ? 2 : 0);
++    }
++    StrVec paths;
++    for (Str file : flags.fileNames) {
++        paths.Append(path::NormalizeTemp(file));
++    }
++    return SendOpenFilesToExistingInstance(target, paths, newWindow ? 2 : 0);
++}
++
+ int APIENTRY WinMain(_In_ HINSTANCE /*hInstance*/, _In_opt_ HINSTANCE /*hPrevInstance*/, _In_ LPSTR /*lpCmdLine*/,
+                      _In_ int /*nCmdShow*/) {
+     int exitCode = 1; // by default it's error
+@@ -16806,9 +17237,12 @@
+     // must precede InstallSumatraCrashHandler(): it needs to know whether we're
+     // allowed to send the report at all
+     InitializePolicies(flags.restrictedUse);
++    AutoOleUninitialize ole;
++    if (SUCCEEDED(ole.hr) && TryForwardPdfs(flags)) {
++        uitask::Destroy();
++        return 0;
++    }
+     InstallSumatraCrashHandler(flags.forTesting || flags.controlPipeName);
+-
+-    AutoOleUninitialize ole;
+     if (FAILED(ole.hr)) {
+         // the UI thread has to be an STA: PrintDlgEx, the shell file dialogs
+         // and drag & drop all need one. Without it the Windows 11 unified print
+@@ -17081,9 +17515,8 @@
+         }
+     }
+ 
+-    DetectExternalViewers();
+-    ReRegisterFileAssociations();
+-    LogNonDefaultRegisteredExtensions();
++    // Defer registry-heavy viewer/association checks until after the initial
++    // window is up (see gDeferredStartupTasksTimer before RunMessageLoop).
+ 
+     gRenderCache = new RenderCache();
+     gFindTabByEngine = FindTabByEngineForCache;
+@@ -17188,7 +17621,7 @@
+         goto Exit;
+     }
+ 
+-    // only call FindExistingSumatraProcessHwnd() once
++    // Claim the mapping on normal startup, even if an earlier probe found no window.
+     existingInstanceHwnd = FindExistingSumatraProcessHwnd(&hMutex, &openInNewWindow);
+ 
+     if (flags.quickLook && existingInstanceHwnd && !gForTesting) {
+@@ -17294,6 +17727,9 @@
      }
  
      if (restoreSession) {
@@ -539,7 +763,7 @@
          // each window goes back to the virtual desktop it was on (#6271)
          ISumatraVirtualDesktopManager* vdm = CreateVirtualDesktopManager();
          MainWindow* winOnCurrentDesktop = nullptr;
-@@ -17374,6 +17699,7 @@
+@@ -17374,6 +17810,7 @@
              MoveWindowToVirtualDesktop(vdm, hwndFrame, desktopId);
              bool onCurrentDesktop = IsWindowOnCurrentDesktop(vdm, hwndFrame);
              if (!IsMainWindowValid(win) || sessionGen != gInitialSessionDataGen) {
@@ -547,7 +771,7 @@
                  logf("WinMain: window closed or session re-saved while restoring, stopping\n");
                  if (!IsMainWindowValid(win)) {
                      win = nullptr;
-@@ -17396,6 +17722,12 @@
+@@ -17396,6 +17833,12 @@
          if (vdm) {
              vdm->Release();
          }
@@ -560,7 +784,7 @@
          // the last window shown took the foreground; if it went to another
          // desktop, a window that stayed gets it and the cmd-line files instead
          if (winOnCurrentDesktop && winOnCurrentDesktop != win && IsMainWindowValid(winOnCurrentDesktop)) {
-@@ -17471,6 +17803,12 @@
+@@ -17471,6 +17914,12 @@
      }
  
      gIsStartup = false;
@@ -573,7 +797,7 @@
  
      if (len(flags.fileNames) > 0 && !win) {
          // failed to create any window, even though there
-@@ -17568,7 +17906,15 @@
+@@ -17568,7 +18017,20 @@
          StartUiHangDetector();
      }
  
@@ -581,8 +805,13 @@
 +    // Thread timer starts only after startup restoration is complete. It has no
 +    // window owner, so closing one window cannot cancel the session snapshot.
 +    {
++        gDeferredStartupTasksTimer = SetTimer(nullptr, 0, 500, OnDeferredStartupTasksTimer);
 +        UINT_PTR sessionTimer = SetTimer(nullptr, 0, 3 * 60 * 1000, OnSessionSnapshotTimer);
 +        exitCode = RunMessageLoop();
++        if (gDeferredStartupTasksTimer) {
++            KillTimer(nullptr, gDeferredStartupTasksTimer);
++            gDeferredStartupTasksTimer = 0;
++        }
 +        if (sessionTimer) {
 +            KillTimer(nullptr, sessionTimer);
 +        }

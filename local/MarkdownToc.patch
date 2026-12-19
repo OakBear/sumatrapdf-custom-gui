@@ -186,7 +186,7 @@
 -  line-height: 1.5; color: var(--fg); background: var(--bg); margin: 0; padding: 2rem 3rem; max-width: 980px; }
 +static const char* kMarkdownPageCssBody = R"CSS(
 +*, *::before, *::after { box-sizing: border-box; }
-+html { scroll-behavior: smooth; }
++html { scroll-behavior: auto; }
 +body {
 +  font-family: var(--md-font, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", Helvetica, Arial, sans-serif);
 +  font-size: var(--md-font-size, 16px);
@@ -1260,7 +1260,7 @@
      var box = document.createElement("div");
      box.className = "code-block";
      pre.parentNode.insertBefore(box, pre);
-@@ -450,49 +1545,676 @@
+@@ -450,49 +1545,677 @@
      var btn = document.createElement("button");
      btn.type = "button";
      btn.className = "code-copy";
@@ -1346,7 +1346,7 @@
 +        var top = el.offsetTop;
 +        var bot = top + el.offsetHeight;
 +        if (top < tocListEl.scrollTop || bot > tocListEl.scrollTop + tocListEl.clientHeight) {
-+          el.scrollIntoView({ block: "nearest" });
++          el.scrollIntoView({ behavior: "instant", block: "nearest" });
 +        }
 +      }
 +    }
@@ -1495,7 +1495,8 @@
 +          btn.textContent = title;
 +          btn.title = title;
 +          btn.addEventListener("click", function () {
-+            h.scrollIntoView({ behavior: "smooth", block: "start" });
++            h.scrollIntoView({ behavior: "instant", block: "start" });
++            reportReaderState();
 +          });
 +          tocListEl.appendChild(btn);
 +          tocButtons.push(btn);
@@ -1962,7 +1963,7 @@
      Str syntax = dark ? StrL(
                              "--syntax-comment:#8b949e; --syntax-keyword:#ff7b72; --syntax-string:#a5d6ff; "
                              "--syntax-constant:#79c0ff; --syntax-function:#d2a8ff; --syntax-type:#d2a8ff; "
-@@ -501,7 +2223,35 @@
+@@ -501,7 +2224,35 @@
                              "--syntax-comment:#6e7781; --syntax-keyword:#cf222e; --syntax-string:#0a3069; "
                              "--syntax-constant:#0550ae; --syntax-function:#8250df; --syntax-type:#8250df; "
                              "--syntax-variable:#953800; --syntax-tag:#116329;");
@@ -1999,7 +2000,7 @@
  }
  
  // Markdown pages are exposed to WebView2 as generated .html resources. Keep
-@@ -785,15 +2535,60 @@
+@@ -785,15 +2536,60 @@
      }
  }
  
@@ -2063,7 +2064,7 @@
          }
      });
  }
-@@ -927,40 +2722,144 @@
+@@ -927,40 +2723,144 @@
      return body;
  }
  

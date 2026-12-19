@@ -1138,6 +1138,7 @@ struct Settings {
     // its file name needs, up to TabWidth
     bool tabsEqualWidth;
     bool currentTabPerType;
+    bool unifiedTabBar;
     int tabSlotsPerType;
     // maximum previous PDFs shown by Alt+Y (0 disables the shortcut, maximum 100)
     int recentPdfTabLimit;

@@ -1,6 +1,15 @@
 --- a/src/gui/win/TabsCtrl.h
 +++ b/src/gui/win/TabsCtrl.h
-@@ -29,6 +29,8 @@
+@@ -7,6 +7,8 @@
+ // prerequisites).
+ 
+ constexpr int kTabMinDx = 100;
++
++enum class TabLayout { SplitRecent, SplitAll, Unified };
+ 
+ struct TabsCtrl;
+ struct TabInfo;
+@@ -29,6 +31,8 @@
      bool isError = false;
      // as wide as its label plus margins, with no room for a close button (Home)
      bool fitToLabel = false;
@@ -9,23 +18,25 @@
      UINT_PTR userData = 0;
      Color tabColor = (Color)0xfeffffff; // kColorUnset; use default tab color
  
-@@ -135,8 +137,13 @@
+@@ -135,8 +139,13 @@
      SelectionChangedHandler onSelectionChanged;
      MigrationHandler onTabMigration;
      DraggedHandler onTabDragged;
 +    Func1<Vec<int>*> onTabListOrder;
      // must not change the tabs directly: that deletes the button being clicked
      Func0 onPlusClick;
-+    Func0 onToggleCurrentTabPerType;
-+    bool currentTabPerType = true;
++    Func0 onCycleTabLayout;
++    TabLayout tabLayout = TabLayout::SplitRecent;
 +    int tabSlotsPerType = 1;
 +    bool IsOverLayoutButton(Point pt);
  
      // colors: kColTab* (the unselected and hovered shades are derived from
      // kColTabBg; a tab with a TabInfo::tabColor of its own overrides it)
-@@ -186,6 +193,7 @@
+@@ -185,7 +194,9 @@
+ 
      void SetHighlighted(int idx);
  
++    void UpdateLayout(TabLayout mode, int slots);
      void LayoutTabs();
 +    void LayoutGroup(bool markdown, Rect area, const Vec<int>& visible);
      void ScheduleRepaint();

@@ -135,6 +135,10 @@ Color TabCtrl::BgColor() {
         }
         return AccentColor(ti->tabColor, isUnderMouse ? 35 : 25);
     }
+    if (tabsCtrl->tabLayout == TabLayout::Unified) {
+        if (ti->isMarkdown) return MkRgb(0xE5, 0xF6, 0xE9);
+        if (ti->isPdf) return MkRgb(0xFF, 0xFF, 0xFF);
+    }
     if (isSelected) {
         return selected;
     }
@@ -231,6 +235,19 @@ void TabCtrl::Paint(VirtPaintCtx& ctx) {
     gfx->FillRect(r, tabBgCol);
 
     bool isRtl = IsTabsRtl(hwnd);
+    if (tabsCtrl->tabLayout == TabLayout::Unified) {
+        int divider = std::min(r.dx, DpiScale(2));
+        if (Idx() > 0) {
+            int x = isRtl ? r.Right() - divider : r.x;
+            gfx->FillRect({x, r.y, divider, r.dy}, MkRgb(0xB3, 0xC1, 0xBB));
+        }
+        bool selected = IsSelected();
+        if (selected || IsUnderMouse()) {
+            int height = std::min(r.dy, DpiScale(selected ? 3 : 2));
+            Color mark = selected ? MkRgb(0x16, 0x64, 0xAE) : MkRgb(0x8B, 0xAF, 0xCF);
+            gfx->FillRect({r.x, r.Bottom() - height, r.dx, height}, mark);
+        }
+    }
     PlatformFont* font = tabsCtrl->GetFont();
 
     // draw text — inset from the close glyph (size varies with tab height),
@@ -396,6 +413,7 @@ void TabsPlusBtn::OnClick(VirtMouseEvent*) {
 
 static bool TriggerSelectionChanging(TabsCtrl* tabs);
 static void TriggerSelectionChanged(TabsCtrl* tabs);
+static void TriggerTabClosed(TabsCtrl* tabs, int tabIdx);
 
 struct TabListPopup {
     HWND hwnd = nullptr;
@@ -406,6 +424,7 @@ struct TabListPopup {
     Vec<int> columns[2];
     int current = -1;
     int picked = -1;
+    bool closePicked = false;
     int rowHeight = 0;
     int visibleRows = 0;
     int wheelRemainder[2] = {};
@@ -436,7 +455,7 @@ struct TabListPopup {
 
     void DrawRow(const DRAWITEMSTRUCT& item) const;
     void ScrollAt(WPARAM wp, LPARAM lp);
-    void Pick(HWND list, int row);
+    void Pick(HWND list, int row, bool close = false);
 };
 
 static constexpr int kTabListColumnId = 1;
@@ -510,13 +529,14 @@ void TabListPopup::ScrollAt(WPARAM wp, LPARAM lp) {
     SendMessageW(list, LB_SETTOPINDEX, limitValue(top - steps * perStep, 0, count - visibleRows), 0);
 }
 
-void TabListPopup::Pick(HWND list, int row) {
+void TabListPopup::Pick(HWND list, int row, bool close) {
     if (row < 0) {
         return;
     }
     LRESULT idx = SendMessageW(list, LB_GETITEMDATA, row, 0);
     if (idx != LB_ERR) {
         picked = (int)idx;
+        closePicked = close;
         DestroyWindow(hwnd);
     }
 }
@@ -527,15 +547,16 @@ static LRESULT CALLBACK TabListColumnProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
         popup->ScrollAt(wp, lp);
         return 0;
     }
-    if (msg == WM_LBUTTONUP) {
+    if (msg == WM_LBUTTONUP || msg == WM_MBUTTONDOWN) {
         LRESULT hit = SendMessageW(hwnd, LB_ITEMFROMPOINT, 0, lp);
         int row = LOWORD(hit);
         POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         RECT rc{};
         bool valid = !HIWORD(hit) && SendMessageW(hwnd, LB_GETITEMRECT, row, (LPARAM)&rc) != LB_ERR && PtInRect(&rc, pt);
-        LRESULT res = DefSubclassProc(hwnd, msg, wp, lp);
+        bool close = msg == WM_MBUTTONDOWN;
+        LRESULT res = close ? 0 : DefSubclassProc(hwnd, msg, wp, lp);
         if (valid && popup->hwnd) {
-            popup->Pick(hwnd, row);
+            popup->Pick(hwnd, row, close);
         }
         return res;
     }
@@ -712,11 +733,10 @@ struct TabsListBtn : VirtCtrl {
     bool toggle = false;
     void OnGetTooltip(VirtTooltipEvent* ev) {
         if (toggle) {
-            ev->tip = tabsCtrl->currentTabPerType
-                          ? fmt("显示全部标签 / Show all tabs\n右键设置每侧位置数 / Right-click for slots per side (%d)",
-                                tabsCtrl->tabSlotsPerType)
-                          : fmt("每侧显示 %d 个位置 / Show %d slots per side\n右键设置数量 / Right-click to change",
-                                tabsCtrl->tabSlotsPerType, tabsCtrl->tabSlotsPerType);
+            Str next = StrL("分栏全部 / All by type");
+            if (tabsCtrl->tabLayout == TabLayout::SplitAll) next = StrL("统一横排 / Single row");
+            if (tabsCtrl->tabLayout == TabLayout::Unified) next = StrL("分栏限量 / Recent per type");
+            ev->tip = fmt("切换到%s\n右键选择布局和位置数 / Right-click for layout and slots", next);
         } else {
             ev->tip = str::DupTemp(StrL("已打开的文件 / Open files"));
         }
@@ -743,7 +763,8 @@ struct TabsListBtn : VirtCtrl {
         int y = r.y + r.dy / 2;
         int arm = std::max(1, DpiScale(4));
         if (toggle) {
-            int columns = tabsCtrl->currentTabPerType ? 2 : 4;
+            int columns = tabsCtrl->tabLayout == TabLayout::SplitRecent ? 2 : 4;
+            if (tabsCtrl->tabLayout == TabLayout::Unified) columns = 1;
             int width = DpiScale(16);
             int left = x - width / 2;
             int top = y - DpiScale(5);
@@ -762,7 +783,7 @@ struct TabsListBtn : VirtCtrl {
     void OnClick(VirtMouseEvent*) {
         TabsCtrl* tabs = tabsCtrl;
         if (toggle) {
-            if (tabs->onToggleCurrentTabPerType.IsValid()) tabs->onToggleCurrentTabPerType.Call();
+            if (tabs->onCycleTabLayout.IsValid()) tabs->onCycleTabLayout.Call();
             return;
         }
         HWND hwnd = tabs->hwnd;
@@ -804,7 +825,16 @@ struct TabsListBtn : VirtCtrl {
             return;
         }
         int idx = VecFind(tabs->tabs, entries[picked]);
-        if (idx < 0 || idx == tabs->selectedIdx) return;
+        if (idx < 0) return;
+        if (popup.closePicked) {
+            TabInfo* tab = tabs->GetTab(idx);
+            if (tab->canClose && !tab->isPinned && (tab->isPdf || tab->isMarkdown)) {
+                // Closing from the popup doesn't need the strip's close-button width freeze.
+                TriggerTabClosed(tabs, idx);
+            }
+            return;
+        }
+        if (idx == tabs->selectedIdx) return;
         bool prevent = TriggerSelectionChanging(tabs);
         if (prevent || !IsWindow(hwnd) || (TabsCtrl*)GetWindowLongPtrW(hwnd, GWLP_USERDATA) != tabs) return;
         idx = VecFind(tabs->tabs, entries[picked]);
@@ -936,6 +966,15 @@ static TabsViewport* GetTabsViewport(TabsCtrl* tabs, bool markdown) {
     return tabs->ChildCount() >= 2 ? (TabsViewport*)tabs->ChildAt(markdown ? 1 : 0) : nullptr;
 }
 
+static void AttachTabsToViewports(TabsCtrl* ctrl) {
+    auto* left = GetTabsViewport(ctrl, false);
+    auto* right = GetTabsViewport(ctrl, true);
+    for (TabCtrl* tab : ctrl->tabCtrls) {
+        bool useRight = ctrl->tabLayout != TabLayout::Unified && tab->ti->isMarkdown;
+        (useRight ? right : left)->AddChild(tab);
+    }
+}
+
 void TabsCtrl::RebuildTabCtrls() {
     auto* left = new TabsViewport();
     auto* right = new TabsViewport();
@@ -953,8 +992,8 @@ void TabsCtrl::RebuildTabCtrls() {
         w->tabsCtrl = this;
         w->ti = tabs[i];
         VecAppend(tabCtrls, w);
-        (tabs[i]->isMarkdown ? right : left)->AddChild(w);
     }
+    AttachTabsToViewports(this);
     plusBtn = new TabsPlusBtn();
     plusBtn->tabsCtrl = this;
     AddChild(plusBtn);
@@ -1030,8 +1069,6 @@ void TabsCtrl::LayoutTabs() {
     }
     int button = std::min(dy, rect.dx / 3);
     int available = rect.dx - 3 * button;
-    int gap = std::min(available, DpiScale(2));
-    int half = (available - gap) / 2;
     vroot->SetBounds(rect);
     VirtCtrl::SetBounds(rect);
     plusBtn->SetBounds({available, 0, button, dy});
@@ -1039,8 +1076,15 @@ void TabsCtrl::LayoutTabs() {
     ChildAt(4)->SetBounds({available + button, 0, button, dy});
 
     Vec<int> documents;
+    if (tabLayout == TabLayout::Unified) {
+        GetTabsViewport(this, true)->SetBounds({0, 0, 0, 0});
+        LayoutGroup(false, {0, 0, available, dy}, documents);
+        return;
+    }
+    int gap = std::min(available, DpiScale(2));
+    int half = (available - gap) / 2;
     Vec<int> markdown;
-    if (currentTabPerType) {
+    if (tabLayout == TabLayout::SplitRecent) {
         // Choose by recency, then lay out in tab order so clicking a visible file keeps it in place.
         Vec<int> order;
         if (onTabListOrder.IsValid()) onTabListOrder.Call(&order);
@@ -1072,13 +1116,15 @@ void TabsCtrl::LayoutTabs() {
 }
 
 void TabsCtrl::LayoutGroup(bool markdown, Rect area, const Vec<int>& visible) {
+    TabsViewport* viewport = GetTabsViewport(this, markdown);
+    bool currentTabPerType = tabLayout == TabLayout::SplitRecent;
     int nTabs = TabCount();
     int availDx = area.dx;
     int dy = area.dy;
     int restDx = availDx;
     int nRest = 0;
     for (int i = 0; i < nTabs; i++) {
-        if (tabs[i]->isMarkdown != markdown) continue;
+        if (tabCtrls[i]->parent != viewport) continue;
         bool vis = !currentTabPerType || VecFind(visible, i) >= 0;
         tabCtrls[i]->visibility = vis ? Visibility::Visible : Visibility::Collapse;
         if (!vis) {
@@ -1100,7 +1146,7 @@ void TabsCtrl::LayoutGroup(bool markdown, Rect area, const Vec<int>& visible) {
     Vec<int> nameDx;
     if (!currentTabPerType && !equalWidth) {
         for (int i = 0; i < nTabs; i++) {
-            if (tabs[i]->isMarkdown != markdown || tabCtrls[i]->visibility != Visibility::Visible) {
+            if (tabCtrls[i]->parent != viewport || tabCtrls[i]->visibility != Visibility::Visible) {
                 continue;
             }
             if (!tabs[i]->fitToLabel) {
@@ -1120,13 +1166,13 @@ void TabsCtrl::LayoutGroup(bool markdown, Rect area, const Vec<int>& visible) {
     }
     int minWidth = currentTabPerType ? std::min(availDx, DpiScale(64)) : std::min(tabDefaultDx, DpiScale(kTabMinDx));
     dx = std::max(dx, minWidth);
-    if (IsValidIdx(selectedIdx) && tabs[selectedIdx]->isMarkdown == markdown) tabSize = {dx, dy};
+    if (IsValidIdx(selectedIdx) && tabCtrls[selectedIdx]->parent == viewport) tabSize = {dx, dy};
 
     int totalW = 0;
     int nameIdx = 0;
     int extraPixels = currentTabPerType && dx == availDx / tabSlotsPerType ? availDx % tabSlotsPerType : 0;
     for (int i = 0; i < nTabs; i++) {
-        if (tabs[i]->isMarkdown != markdown || tabCtrls[i]->visibility != Visibility::Visible) {
+        if (tabCtrls[i]->parent != viewport || tabCtrls[i]->visibility != Visibility::Visible) {
             continue;
         }
         if (currentTabPerType) {
@@ -1141,14 +1187,13 @@ void TabsCtrl::LayoutGroup(bool markdown, Rect area, const Vec<int>& visible) {
     }
 
     bool isRtl = IsTabsRtl(hwnd);
-    TabsViewport* viewport = GetTabsViewport(this, markdown);
     viewport->maxOffset = std::max(0, totalW - availDx);
     viewport->offset = limitValue(viewport->offset, 0, viewport->maxOffset);
     viewport->SetBounds(area);
     int x = isRtl ? area.Right() - totalW + viewport->offset : area.x - viewport->offset;
     for (int i = 0; i < nTabs; i++) {
         int idx = isRtl ? (nTabs - 1 - i) : i;
-        if (tabs[idx]->isMarkdown != markdown) continue;
+        if (tabCtrls[idx]->parent != viewport) continue;
         TabCtrl* t = tabCtrls[idx];
         if (t->visibility != Visibility::Visible) {
             t->SetBounds({-10000, -10000, 0, 0});
@@ -1180,6 +1225,22 @@ static void EnsureSelectedVisible(TabsCtrl* tabs) {
         viewport->offset += IsTabsRtl(tabs->hwnd) ? shift : -shift;
         tabs->LayoutTabs();
     }
+}
+
+void TabsCtrl::UpdateLayout(TabLayout mode, int slots) {
+    bool regroup = (tabLayout == TabLayout::Unified) != (mode == TabLayout::Unified);
+    bool changed = tabLayout != mode || tabSlotsPerType != slots;
+    tabLayout = mode;
+    tabSlotsPerType = slots;
+    if (regroup && TabCount() > 0) {
+        // Keep the layout button alive while its click handler is running.
+        GetTabsViewport(this, false)->RemoveAllChildren(false);
+        GetTabsViewport(this, true)->RemoveAllChildren(false);
+        AttachTabsToViewports(this);
+    }
+    if (changed) tabWidthFrozen = false;
+    LayoutTabs();
+    if (changed) EnsureSelectedVisible(this);
 }
 
 // Center a newly selected tab as far as the scroll limits allow.
